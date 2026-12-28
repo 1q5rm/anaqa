@@ -88,6 +88,13 @@ body:has(.book) main{flex:1;min-height:0;width:100%;padding:6px;overflow:auto}
 .book .books button{padding:2px;font-size:15px;min-height:0}
 .pic{width:52px;height:52px;border-radius:10px;object-fit:cover;background:#eee;flex:none}
 .row .info{flex:1;min-width:0}
+.gal{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.gal div{background:#fff;border-radius:12px;padding:6px;text-align:center;box-shadow:0 1px 3px #0001;overflow-wrap:anywhere}
+.gal img,.gal svg{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
+.gal span{display:block;font-size:14px}
+.gal b{display:block;font-size:20px}
+.gal button{margin:4px 0 0;padding:6px;font-size:14px}
+.book .go[data-id="gal"]{--c:#f9a8d4}
 </style>
 </head>
 <body>
@@ -145,7 +152,7 @@ async function render(){
   try{
     if(!me){me=(await api('profiles?select=role,full_name&id=eq.'+session.uid))[0];if(!me){say('هذا الحساب ليس له صلاحية',true);return logout()}}
     const mgr=me.role==='manager';
-    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep']]:[['sell','البيع'],['debts','الديون']];
+    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['gal']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
     nav.hidden=mgr;$('#back').hidden=!mgr||tab==='home';document.body.style.paddingBottom=mgr?'20px':'';
     if(!tabs.some(([k])=>k===tab))tab=tabs[0][0];
     nav.innerHTML=tabs.map(([k,n])=>`<button data-t="${k}" class="${k===tab?'on':''}">${n}</button>`).join('');
@@ -195,7 +202,34 @@ async function savePic(id,file){
   if(!r.ok)throw Error('تعذر رفع الصورة');
   await api('products?id=eq.'+id,{method:'PATCH',body:{image_path:name}});
 }
+// رسومات مؤقتة للمنتجات التي ليست لها صورة
+const art=(()=>{
+  const P=(d,f='none')=>`<path d="${d}" fill="${f}" stroke="#1d1b18" stroke-width="2" stroke-linejoin="round"/>`;
+  const tee='M22 10L8 18l5 12 7-3v27h24V27l7 3 5-12-14-8c-3 7-17 7-20 0z';
+  const long='M22 10L11 16 4 50l8 2 8-24v26h24V28l8 24 8-2-7-34-11-6c-3 7-17 7-20 0z';
+  const pants='M19 8h26l5 48H38l-6-32-6 32H14z';
+  const map=[
+    [/تشرت|كرتماش/,P(tee,'#F0997B')],
+    [/بولو/,P(tee,'#5DCAA5')+P('M22 10l10 9 10-9M32 19v12')],
+    [/جين|كركو|جوكن/,P(pants,'#85B7EB')+P('M18 15h28M32 15v9')],
+    [/انعاله|نعال/,P('M18 8c10 0 12 12 10 24s0 24-9 24-9-12-9-24S8 8 18 8zM46 8c-10 0-12 12-10 24s0 24 9 24 9-12 9-24S56 8 46 8z','#EF9F27')+P('M11 24l8-8 8 8M37 24l8-8 8 8')],
+    [/دراعه|فوقيه/,P('M23 3L8 10 3 61h58L56 10 41 3c-2 8-16 8-18 0z','#85B7EB')+P('M28 9v17h10V13M17 30v31M47 30v31')],
+    [/كيلت/,P('M22 8l-8 6v12l4 4v26h28V30l4-4V14l-8-6-10 18z','#EF9F27')+P('M32 26v30')],
+    [/نيكت/,P('M16 14h32l4 32H36l-4-16-4 16H12z','#F0997B')],
+    [/جيكت|كبشوه|ابيل|لونكماج/,P(long,'#B3B3B3')+P('M32 16v38')]];
+  return name=>{
+    const n=String(name).replace(/ة/g,'ه').replace(/[أإآ]/g,'ا');
+    const hit=map.find(([r])=>r.test(n));
+    return `<svg viewBox="0 0 64 64" aria-hidden="true">${hit?hit[1]:P('M12 14h40v36H12z','#eee')}</svg>`;
+  };
+})();
 const pages={
+async gal(m){
+  const ps=await api('products?select=id,name,quantity,image_path&deleted_at=is.null&order=name');
+  m.innerHTML=`<div class="gal">${ps.map(p=>`<div>${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<button class="bad galdel" data-id="${p.id}">حذف</button>`:''}</div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}`;
+  each('.galdel',async id=>{const p=ps.find(x=>x.id===id);if(!confirm('نقل «'+p.name+'» (العدد '+p.quantity+') إلى سلة المحذوفات؟'))return;
+    await api('products?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});delete cart[id];say('نُقل إلى السلة');await render()});
+},
 async home(m){
   const day=new Date();day.setHours(0,0,0,0);
   const [[r],cs,sess]=await Promise.all([
@@ -206,7 +240,7 @@ async home(m){
   const box=await cashNow(sess[0]);
   const [nt]=await rpc('net_totals',{});
   const stats=[['مبيعات اليوم',r.sales_total,'sales'],['المصاريف',r.expenses_total,'exp'],['الديون',bal.reduce((a,b)=>a+Number(b),0),'debts'],['الصندوق',box,'cash']];
-  const books=[['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير']];
+  const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير']];
   m.innerHTML=`<div class="book"><div class="title">محل الأناقة</div><p class="sub">دفتر الحسابات اليومي</p>
   <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±']].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr">${money(v)}</bdi></small></div>`).join('')}</div>
   <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
