@@ -114,6 +114,8 @@ body:has(#login) main{min-height:100vh;min-height:100dvh;display:flex;align-item
 .gal .act{display:flex;gap:2px}
 .gal .act button{flex:1;min-width:0}
 .gal button.galadd{background:#1c6b48}
+#bye{position:fixed;inset:0;z-index:19;background:#05070a var(--hands) center/contain no-repeat;display:flex;align-items:center;justify-content:center;padding:24px}
+#bye p{margin:0;width:100%;max-width:340px;background:#05070acc;border:1px solid #d4a94a;border-radius:14px;color:#f1d488;text-align:center;font-size:26px;font-weight:800;padding:22px 12px}
 #ask{position:fixed;inset:0;z-index:8;background:#0008;display:flex;align-items:center;padding:20px}
 #ask .card{width:100%;max-width:420px;margin:auto}
 .book .go[data-id="gal"]{--c:#f9a8d4}
@@ -157,7 +159,12 @@ async function api(path,{method='GET',body,prefer}={}){
 const rpc=(f,body)=>api('rpc/'+f,{method:'POST',body});
 const post=(table,body,prefer)=>api(table,{method:'POST',body,prefer});
 function logout(){session=me=null;cart={};manual=[];store.set(null);render()}
-$('#out').onclick=logout;
+// شاشة الشكر عند الخروج
+$('#out').onclick=()=>{
+  logout();
+  document.body.insertAdjacentHTML('beforeend','<div id="bye" role="status"><p>شكراً لكم ولعملكم</p></div>');
+  const x=$('#bye'),close=()=>x.remove();x.onclick=close;setTimeout(close,3500);
+};
 $('#back').onclick=()=>{tab='home';render()};
 // يمنع الضغط المزدوج ويعرض الأخطاء
 async function run(btn,fn){if(btn.disabled)return;btn.disabled=true;try{await fn()}catch(e){say(e instanceof TypeError?'لا يوجد اتصال بالإنترنت':e.message,true)}btn.disabled=false}
@@ -252,13 +259,18 @@ async gal(m){
   const ps=await api('products?select=id,name,quantity,image_path&deleted_at=is.null&order=name');
   m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b></div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
   each('.galadd',async id=>{const p=ps.find(x=>x.id===id);
-    m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2><small>كم قطعة تضيف؟</small><input id="addq" inputmode="numeric" value="1"><button id="ok">إضافة إلى المخزون</button><button class="alt" id="no">إلغاء</button></div></div>`);
+    m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2><small>كم قطعة تضيف؟ (اتركها فارغة إن أردت الصورة فقط)</small><input id="addq" inputmode="numeric" placeholder="العدد"><small>صورة المنتج</small><input type="file" id="addimg" accept="image/*"><button id="ok">حفظ</button><button class="alt" id="no">إلغاء</button></div></div>`);
     $('#no').onclick=()=>$('#ask').remove();
     click('#ok',async()=>{
-      const n=int($('#addq').value);if(!n)throw Error('أدخل الكمية');
-      // لا يضيف إلا إذا لم يتغير العدد من جهاز آخر
-      const d=await api('products?id=eq.'+id+'&quantity=eq.'+p.quantity,{method:'PATCH',body:{quantity:p.quantity+n},prefer:'return=representation'});
-      if(d.length)say('تمت الإضافة، العدد الآن '+(p.quantity+n));else say('لم تتم الإضافة، راجع العدد وحاول من جديد',true);
+      const n=$('#addq').value.trim()?int($('#addq').value):0,f=$('#addimg').files[0];
+      if(!n&&!f)throw Error('أدخل العدد أو اختر صورة');
+      if(f)await savePic(id,f);
+      if(!n)say('حُفظت الصورة');
+      else{
+        // لا يضيف إلا إذا لم يتغير العدد من جهاز آخر
+        const d=await api('products?id=eq.'+id+'&quantity=eq.'+p.quantity,{method:'PATCH',body:{quantity:p.quantity+n},prefer:'return=representation'});
+        if(d.length)say('تم الحفظ، العدد الآن '+(p.quantity+n));else say('لم يُضف العدد، راجعه وحاول من جديد',true);
+      }
       await render()});
   });
   each('.galdel',async id=>{const p=ps.find(x=>x.id===id);
