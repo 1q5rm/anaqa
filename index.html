@@ -88,12 +88,18 @@ body:has(.book) main{flex:1;min-height:0;width:100%;padding:6px;overflow:auto}
 .book .books button{padding:2px;font-size:15px;min-height:0}
 .pic{width:52px;height:52px;border-radius:10px;object-fit:cover;background:#eee;flex:none}
 .row .info{flex:1;min-width:0}
-.gal{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.gal div{background:#fff;border-radius:12px;padding:6px;text-align:center;box-shadow:0 1px 3px #0001;overflow-wrap:anywhere}
-.gal img,.gal svg{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
-.gal span{display:block;font-size:14px}
-.gal b{display:block;font-size:20px}
-.gal button{margin:4px 0 0;padding:6px;font-size:14px}
+body:has(.gal){background:#0a0d14;padding-bottom:4px!important}
+body:has(.gal) header{background:#0a0d14;color:#e0b65a;padding:8px 12px}
+body:has(.gal) main{padding:6px}
+.total{display:flex;justify-content:center;align-items:center;gap:10px;background:linear-gradient(90deg,#b98a2e,#f1d488,#b98a2e);padding:4px;border-bottom:2px solid #d4a94a}
+.total b{font-size:24px}
+.gal{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));}
+.box{border:2px solid #d4a94a;border-radius:12px;overflow:hidden;background:#fbf7ec}
+.gal div{border-left:1px solid #d4a94a;border-bottom:1px solid #d4a94a;padding:3px;text-align:center;overflow-wrap:anywhere;display:flex;flex-direction:column;justify-content:space-between}
+.gal img,.gal svg{width:100%;height:40px;object-fit:contain}
+.gal span{display:block;font-size:11px;line-height:1.25}
+.gal b{display:block;font-size:15px;line-height:1.2}
+.gal button{margin:2px 0 0;padding:1px;font-size:11px;border-radius:6px}
 #ask{position:fixed;inset:0;z-index:8;background:#0008;display:flex;align-items:center;padding:20px}
 #ask .card{width:100%;max-width:420px;margin:auto}
 .book .go[data-id="gal"]{--c:#f9a8d4}
@@ -218,6 +224,7 @@ const art=(()=>{
     [/دراعه|فوقيه/,P('M23 3L8 10 3 61h58L56 10 41 3c-2 8-16 8-18 0z','#85B7EB')+P('M28 9v17h10V13M17 30v31M47 30v31')],
     [/كيلت/,P('M22 8l-8 6v12l4 4v26h28V30l4-4V14l-8-6-10 18z','#EF9F27')+P('M32 26v30')],
     [/نيكت/,P('M16 14h32l4 32H36l-4-16-4 16H12z','#F0997B')],
+    [/صامبله/,P('M22 4l-12 7 4 9 6-3v15h24V17l6 3 4-9-12-7c-3 6-17 6-20 0z','#AFA9EC')+P('M22 35h20l3 27h-9l-4-18-4 18h-9z','#AFA9EC')],
     [/جيكت|كبشوه|ابيل|لونكماج/,P(long,'#B3B3B3')+P('M32 16v38')]];
   return name=>{
     const n=String(name).replace(/ة/g,'ه').replace(/[أإآ]/g,'ا');
@@ -228,7 +235,7 @@ const art=(()=>{
 const pages={
 async gal(m){
   const ps=await api('products?select=id,name,quantity,image_path&deleted_at=is.null&order=name');
-  m.innerHTML=`<div class="gal">${ps.map(p=>`<div>${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<button class="bad galdel" data-id="${p.id}">حذف</button>`:''}</div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}`;
+  m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b></div><div class="gal">${ps.map(p=>`<div>${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<button class="bad galdel" data-id="${p.id}">حذف</button>`:''}</div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
   each('.galdel',async id=>{const p=ps.find(x=>x.id===id);
     m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2>${p.quantity>0?'<button id="one">حذف قطعة واحدة</button>':''}<button class="bad" id="all">حذف المنتج كله</button><button class="alt" id="no">إلغاء</button></div></div>`);
     const close=()=>$('#ask').remove();
