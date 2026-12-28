@@ -93,7 +93,7 @@ body:has(.book) main{flex:1;min-height:0;width:100%;padding:6px;overflow:auto}
 body:has(.gal){background:#0a0d14;padding-bottom:4px!important}
 body:has(.gal) header{background:#0a0d14;color:#e0b65a;padding:8px 12px}
 body:has(.gal) main{padding:6px}
-.total{display:flex;justify-content:center;align-items:center;gap:10px;background:linear-gradient(90deg,#b98a2e,#f1d488,#b98a2e);padding:4px;border-bottom:2px solid #d4a94a}
+.total{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;background:linear-gradient(90deg,#b98a2e,#f1d488,#b98a2e);padding:4px;border-bottom:2px solid #d4a94a}
 .total b{font-size:24px}
 .gal{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));}
 .box{border:2px solid #d4a94a;border-radius:12px;overflow:hidden;background:#fbf7ec}
@@ -264,8 +264,8 @@ const art=(()=>{
 })();
 const pages={
 async gal(m){
-  const ps=await api('products?select=id,name,quantity,image_path&deleted_at=is.null&order=name');
-  m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b></div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
+  const ps=await api('products?select=id,name,quantity,sale_price,image_path&deleted_at=is.null&order=name');
+  m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b>${me.role==='manager'?`<span>المبلغ الكلي</span><b>${money(ps.reduce((n,p)=>n+p.quantity*(Number(p.sale_price)||0),0))}</b>`:''}</div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
   each('.galadd',async id=>{const p=ps.find(x=>x.id===id);
     m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2><small>كم قطعة تضيف؟ (اتركها فارغة إن أردت الصورة فقط)</small><input id="addq" inputmode="numeric" placeholder="العدد"><small>صورة المنتج</small><input type="file" id="addimg" accept="image/*"><button id="ok">حفظ</button><button class="alt" id="no">إلغاء</button></div></div>`);
     $('#no').onclick=()=>$('#ask').remove();
