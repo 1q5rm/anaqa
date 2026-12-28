@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>الأناقة AI TRADER</title>
+<style>
+body{margin:0;padding:12px;background:#0a0d14;color:#eee;font-family:-apple-system,sans-serif}
+h1{margin:0 0 4px;font-size:20px;color:#e0b65a}
+.card{background:#151a26;border:1px solid #d4a94a55;border-radius:12px;padding:10px;margin-top:10px}
+.big{font-size:28px;font-weight:800}
+button{width:100%;border:0;border-radius:10px;padding:13px;font-size:16px;margin-top:8px;font-family:inherit;background:#d4a94a;color:#14100a;font-weight:700}
+button.red{background:#a32d2d;color:#fff}
+small{color:#9aa}
+input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:0;font-size:16px;margin-top:4px}
+.sig{border:2px solid #d4a94a;border-radius:10px;padding:8px;margin-top:8px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #ffffff14;font-size:14px}
+</style>
+</head>
+<body>
+<h1>الأناقة AI TRADER</h1>
+<small>لا يرسل أي أمر إلى Binance: المحفظة وهمية، والتنبيهات تنفذها أنت. لا ربح مضمون. يعمل ما دامت هذه الصفحة مفتوحة.</small>
+<div class="card"><div>قيمة المحفظة الوهمية</div><div class="big" id="equity"></div><div id="stats"></div><div id="state" aria-live="polite"></div></div>
+<div class="card"><b>تنبيهات للتنفيذ بيدك في Binance</b><br>
+<small>رأس مالك الحقيقي للتداول (USDT)</small><input id="capital" inputmode="decimal">
+<div id="signals" aria-live="polite"></div></div>
+<button id="run"></button>
+<button class="red" id="panic">إيقاف طارئ وبيع الكل</button>
+<div class="card"><b>الصفقات المفتوحة</b><div id="open"></div></div>
+<div class="card"><b>تقييم العملات</b><div id="scores"></div></div>
+<div class="card"><b>السجل</b><div id="log"></div></div>
+<script>
+const API='https://data-api.binance.vision/api/v3/', PAIRS=['BTCUSDT','ETHUSDT','SOLUSDT','XRPUSDT'];
+const FEE=.001, SLIP=.0005, RISK=.005, DAY_LIMIT=.02, H=3600e3, KEY='anaqa-trader';
+const fresh=()=>({cash:100,pos:{},log:[],running:false,day:'',dayStart:100,last:{},cool:{},wins:0,losses:0,net:0});
+let S; try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch{S=fresh()}
+S.capital??=100; S.sig??={}; S.real??={}; S.lossDay??={day:'',v:0};
+let audio=null;
+let prices={}, scores={}, busy=false, lock=null;
+const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
+const $=id=>document.getElementById(id);
+const note=t=>{S.log.unshift(new Date().toLocaleString('en-GB')+' — '+t);S.log=S.log.slice(0,60)};
+
+function ema(a,n){const k=2/(n+1);let e=a[0];return a.map(v=>e=v*k+e*(1-k))}
+function analyze(c){
+  const cl=c.map(x=>x.c), i=c.length-1, e20=ema(cl,20), e50=ema(cl,50), e200=ema(cl,200);
+  const macd=ema(cl,12).map((v,j)=>v-ema26[j]);
+  const sig=ema(macd,9);
+  let g=0,l=0,atr=0;
+  for(let j=1;j<=i;j++){
+    const d=cl[j]-cl[j-1], n=Math.min(j,14);
+    g+=(Math.max(d,0)-g)/n; l+=(Math.max(-d,0)-l)/n;
+    const tr=Math.max(c[j].h-c[j].l,Math.abs(c[j].h-cl[j-1]),Math.abs(c[j].l-cl[j-1]));
+    atr+=(tr-atr)/n;
+  }
+  const rsi=l===0?100:100-100/(1+g/l);
+  const vol=c.slice(-24).reduce((s,x)=>s+x.v,0)/24;
+  const up=e50[i]>e200[i];
+  const score=25*up+20*(cl[i]>e20[i])+20*(macd[i]>sig[i])+20*(rsi>=45&&rsi<=65)+15*(c[i].v>vol);
+  return {score,up,atr,rise:cl[i]/cl[i-24]-1,exit:cl[i]<e50[i]&&macd[i]<sig[i],time:c[i].t};
+}
+let ema26=[];
+function run(c){ema26=ema(c.map(x=>x.c),26);return analyze(c)}
+
+async function get(path){
+  const r=await fetch(API+path,{cache:'no-store'});
+  if(!r.ok)throw Error('تعذر الاتصال بمنصة Binance ('+r.status+')');
+  return r.json();
+}
+const value=()=>S.cash+Object.entries(S.pos).reduce((s,[p,x])=>s+x.qty*(prices[p]||x.entry),0);
+
+function sell(p,price,why){
+  const x=S.pos[p]; if(!x)return;
+  const got=x.qty*price*(1-SLIP)*(1-FEE), pnl=got-x.cost;
+  S.cash+=got; S.net+=pnl; pnl>0?S.wins++:S.losses++;
+  delete S.pos[p]; S.cool[p]=Date.now()+6*H;
+  note('بيع '+p+' ('+why+') النتيجة '+pnl.toFixed(2)+' USDT');
+}
+// يراجع كل شمعة لم تُراجع، حتى ما فات أثناء إغلاق الصفحة
+function manage(p,candles){
+  const x=S.pos[p]; if(!x)return;
+  for(const k of candles){
+    if(k.t+H<=x.checked||k.t<x.opened)continue;
+    if(k.l<=x.stop)return sell(p,Math.min(k.o,x.stop),'وقف الخسارة');
+    const gain=k.c/x.entry-1;
+    if(gain>=1.5*x.d)x.stop=Math.max(x.stop,k.c*(1-x.d));
+    else if(gain>=x.d)x.stop=Math.max(x.stop,x.entry*1.003);
+    if(k.t+H<=Date.now())x.checked=k.t+H;
+  }
+}
+function buy(p,a,price){
+  if(S.pos[p]||Object.keys(S.pos).length>=2||Date.now()<(S.cool[p]||0))return;
+  let d=2*a.atr/price; if(!(d>0)||d>.06)return; d=Math.max(d,.015);
+  const eq=value(), lost=Math.max(0,S.dayStart-eq)/S.dayStart;
+  if(lost+(Object.keys(S.pos).length+1)*RISK>DAY_LIMIT)return;
+  const size=Math.min(eq*RISK/(d+2*FEE+2*SLIP), S.cash/(1+FEE), eq*.3);
+  if(size<5)return;
+  const entry=price*(1+SLIP);
+  S.cash-=size*(1+FEE);
+  S.pos[p]={entry,qty:size/entry,cost:size*(1+FEE),d,stop:entry*(1-d),opened:Date.now(),checked:Date.now()};
+  note('شراء '+p+' بمبلغ '+size.toFixed(2)+' USDT، وقف الخسارة '+S.pos[p].stop.toPrecision(5));
+}
+// ===== تنبيهات التنفيذ اليدوي: لا مفاتيح ولا أوامر تُرسل من هنا =====
+const today=()=>new Date().toISOString().slice(0,10);
+const fmt=v=>+v.toPrecision(6);
+function beep(){try{const o=audio.createOscillator();o.connect(audio.destination);o.frequency.value=880;o.start();o.stop(audio.currentTime+.6)}catch{}}
+function signal(p,a,price){
+  if(S.real[p]||S.sig[p]||Object.keys(S.real).length>=2)return;
+  let d=2*a.atr/price; if(!(d>0)||d>.06)return; d=Math.max(d,.015);
+  const lost=S.lossDay.day===today()?S.lossDay.v/S.capital:0;
+  if(!(S.capital>0)||lost+(Object.keys(S.real).length+1)*RISK>DAY_LIMIT)return;
+  const size=Math.min(S.capital*RISK/(d+2*FEE+2*SLIP),S.capital*.3);
+  if(size<5)return;
+  S.sig[p]={price,d,size,time:Date.now()};
+  note('تنبيه شراء '+p+' عند '+fmt(price));beep();
+}
+function watch(p,a,price){
+  if(S.sig[p]&&(Date.now()-S.sig[p].time>H||price>S.sig[p].price*1.005||price<=S.sig[p].price*(1-S.sig[p].d)))delete S.sig[p];
+  const x=S.real[p]; if(!x)return;
+  const gain=price/x.entry-1; let next=x.stop, msg='';
+  if(gain>=1.5*x.d)next=price*(1-x.d);else if(gain>=x.d)next=x.entry*1.003;
+  if(price<=x.stop)msg='وصل السعر إلى وقف الخسارة. تأكد في Binance أنه بيع';
+  else if(a.exit)msg='تغير الاتجاه: يُنصح بالبيع';
+  else if(gain>=.06)msg='بلغ الربح 6%: يمكنك البيع';
+  else if(gain<0&&Date.now()-x.time>48*H)msg='خاسرة منذ يومين: يُنصح بالبيع';
+  else if(next>x.stop*1.005){x.stop=next;msg='ارفع وقف الخسارة في Binance إلى '+fmt(next)}
+  if(msg&&msg!==x.msg){x.msg=msg;note(p+': '+msg);beep()}
+}
+function card(text,buttons){
+  const c=document.createElement('div');c.className='sig';
+  for(const t of text){const l=document.createElement('div');l.textContent=t;c.append(l)}
+  for(const [t,fn,cls] of buttons){const b=document.createElement('button');b.textContent=t;b.className=cls||'';b.onclick=()=>{fn();save();draw()};c.append(b)}
+  $('signals').append(c);
+}
+function drawSignals(){
+  $('signals').textContent='';
+  if(document.activeElement!==$('capital'))$('capital').value=S.capital;
+  for(const [p,g] of Object.entries(S.sig))card([
+    'فرصة شراء: '+p,'المبلغ: '+g.size.toFixed(2)+' USDT','السعر: '+fmt(g.price),
+    'وقف الخسارة (Stop): '+fmt(g.price*(1-g.d)),'سعر Limit للوقف: '+fmt(g.price*(1-g.d)*.995),'هدف البيع: '+fmt(g.price*1.06)],
+    [['نفذت الشراء',()=>{const v=+prompt('بأي سعر اشتريت؟',fmt(g.price));if(!(v>0))return;S.real[p]={entry:v,d:g.d,qty:g.size/v,stop:v*(1-g.d),time:Date.now()};delete S.sig[p]}],
+     ['تجاهل',()=>delete S.sig[p],'red']]);
+  for(const [p,x] of Object.entries(S.real))card([
+    'صفقتك: '+p,'شراؤك: '+fmt(x.entry),'وقف الخسارة: '+fmt(x.stop),x.msg||'لا إجراء الآن'],
+    [['بعتها',()=>{const v=+prompt('بأي سعر بعت؟',fmt(prices[p]||x.entry));if(!(v>0))return;
+      const pnl=x.qty*(v*(1-FEE)-x.entry*(1+FEE));
+      if(S.lossDay.day!==today())S.lossDay={day:today(),v:0};
+      if(pnl<0)S.lossDay.v-=pnl;
+      note('بعت '+p+' بنتيجة '+pnl.toFixed(2)+' USDT');delete S.real[p]}]]);
+  if(!$('signals').childElementCount)card(['لا توجد فرصة الآن'],[]);
+}
+async function tick(){
+  if(busy||!S.running)return; busy=true;
+  try{
+    for(const p of PAIRS){
+      const raw=await get('klines?symbol='+p+'&interval=1h&limit=500');
+      const all=raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+      if(!S.running)return;
+      const now=Date.now(), closed=all.filter(k=>k.t+H<=now), price=all[all.length-1].c;
+      if(closed.length<250||now-(closed[closed.length-1].t+H)>H+300e3)throw Error('بيانات قديمة أو ناقصة: '+p);
+      prices[p]=price;
+      manage(p,all);
+      const a=run(closed); scores[p]=a.score;
+      watch(p,a,price);
+      const x=S.pos[p];
+      if(x){
+        const gain=price/x.entry-1, age=now-x.opened;
+        if(price<=x.stop)sell(p,price,'وقف الخسارة');
+        else if(gain>=(age>48*H?.03:age>24*H?.06:.12))sell(p,price,'جني الأرباح');
+        else if(a.exit&&a.time+H>x.opened)sell(p,price,'تغير الاتجاه');
+        else if(gain<0&&age>48*H)sell(p,price,'خاسرة منذ يومين');
+      }
+      const day=new Date().toISOString().slice(0,10);
+      if(S.day!==day){S.day=day;S.dayStart=value()}
+      if(S.last[p]!==a.time){
+        S.last[p]=a.time;
+        if(a.score>=75&&a.up&&a.rise<.08){
+          const b=await get('ticker/bookTicker?symbol='+p);
+          if(S.running&&(+b.askPrice-+b.bidPrice)/+b.askPrice<=.002){buy(p,a,+b.askPrice);signal(p,a,+b.askPrice)}
+        }
+      }
+      save();
+    }
+    $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB');
+  }catch(e){$('state').textContent=e.message+' — لن يُشترى شيء حتى يعود الاتصال'}
+  finally{busy=false;draw()}
+}
+function row(box,a,b){const r=document.createElement('div');r.className='row';for(const t of [a,b]){const s=document.createElement('span');s.textContent=t;if(t===b)s.dir='ltr';r.append(s)}box.append(r)}
+function draw(){
+  drawSignals();
+  $('equity').textContent=value().toFixed(2)+' USDT';
+  $('stats').textContent='صافي المحقق '+S.net.toFixed(2)+' — رابحة '+S.wins+' — خاسرة '+S.losses;
+  $('run').textContent=S.running?'إيقاف مؤقت':'تشغيل المحرك';
+  for(const id of ['open','scores','log'])$(id).textContent='';
+  for(const [p,x] of Object.entries(S.pos))row($('open'),p,prices[p]?((prices[p]/x.entry-1)*100).toFixed(2)+'%':'…');
+  if(!Object.keys(S.pos).length)row($('open'),'لا توجد','');
+  for(const p of PAIRS)row($('scores'),p,scores[p]===undefined?'—':scores[p]+' / 100');
+  for(const t of S.log)row($('log'),t,'');
+}
+// يبقي الشاشة مضاءة أثناء العمل
+async function awake(){try{if(S.running&&document.visibilityState==='visible')lock=await navigator.wakeLock.request('screen');else if(!S.running&&lock){await lock.release();lock=null}}catch{}}
+$('capital').onchange=e=>{const v=+e.target.value;if(v>0){S.capital=v;save()}draw()};
+$('run').onclick=()=>{try{audio??=new AudioContext()}catch{}S.running=!S.running;note(S.running?'بدأ المحرك':'أُوقف المحرك، والصفقات المفتوحة لا تُتابع');save();draw();awake();tick()};
+$('panic').onclick=()=>{
+  if(!confirm('إيقاف المحرك وبيع كل الصفقات الوهمية؟'))return;
+  S.running=false;
+  for(const p of Object.keys(S.pos))sell(p,prices[p]||S.pos[p].entry,'إيقاف طارئ');
+  save();draw();awake();
+};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){awake();tick()}});
+draw();awake();tick();setInterval(tick,60000);
+</script>
+</body>
+</html>
