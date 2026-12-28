@@ -282,16 +282,17 @@ async gal(m){
       await render()});
   });
   each('.galdel',async id=>{const p=ps.find(x=>x.id===id);
-    m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2>${p.quantity>0?'<button id="one">حذف قطعة واحدة</button>':''}<button class="bad" id="all">حذف المنتج كله</button><button class="alt" id="no">إلغاء</button></div></div>`);
-    const close=()=>$('#ask').remove();
-    $('#no').onclick=close;
-    click('#one',async()=>{
+    if(!(p.quantity>0))return say('العدد صفر، لا توجد قطع للحذف',true);
+    m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2><small>كم قطعة تحذف؟ (الاسم والصورة يبقيان)</small><input id="delq" inputmode="numeric" placeholder="العدد"><button class="bad" id="ok">حذف العدد</button><button class="alt" id="no">إلغاء</button></div></div>`);
+    $('#no').onclick=()=>$('#ask').remove();
+    click('#ok',async()=>{
+      const n=int($('#delq').value.trim());
+      if(!n)throw Error('أدخل عدداً أكبر من صفر');
+      if(n>p.quantity)throw Error('المتوفر '+p.quantity+' فقط');
       // لا ينقص إلا إذا لم يتغير العدد من جهاز آخر
-      const d=await api('products?id=eq.'+id+'&quantity=eq.'+p.quantity,{method:'PATCH',body:{quantity:p.quantity-1},prefer:'return=representation'});
-      if(d.length)say('حُذفت قطعة واحدة، الباقي '+(p.quantity-1));else say('لم يتم الحذف، راجع العدد وحاول من جديد',true);
+      const d=await api('products?id=eq.'+id+'&quantity=eq.'+p.quantity,{method:'PATCH',body:{quantity:p.quantity-n},prefer:'return=representation'});
+      if(d.length)say('حُذف '+n+'، الباقي '+(p.quantity-n));else say('لم يتم الحذف، راجع العدد وحاول من جديد',true);
       await render()});
-    click('#all',async()=>{if(!confirm('نقل «'+p.name+'» كله ('+p.quantity+') إلى سلة المحذوفات؟'))return;
-      await api('products?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});delete cart[id];say('نُقل إلى السلة');await render()});
   });
 },
 async home(m){
