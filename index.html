@@ -94,6 +94,8 @@ body:has(.book) main{flex:1;min-height:0;width:100%;padding:6px;overflow:auto}
 .gal span{display:block;font-size:14px}
 .gal b{display:block;font-size:20px}
 .gal button{margin:4px 0 0;padding:6px;font-size:14px}
+#ask{position:fixed;inset:0;z-index:8;background:#0008;display:flex;align-items:center;padding:20px}
+#ask .card{width:100%;max-width:420px;margin:auto}
 .book .go[data-id="gal"]{--c:#f9a8d4}
 </style>
 </head>
@@ -227,8 +229,18 @@ const pages={
 async gal(m){
   const ps=await api('products?select=id,name,quantity,image_path&deleted_at=is.null&order=name');
   m.innerHTML=`<div class="gal">${ps.map(p=>`<div>${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<button class="bad galdel" data-id="${p.id}">حذف</button>`:''}</div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}`;
-  each('.galdel',async id=>{const p=ps.find(x=>x.id===id);if(!confirm('نقل «'+p.name+'» (العدد '+p.quantity+') إلى سلة المحذوفات؟'))return;
-    await api('products?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});delete cart[id];say('نُقل إلى السلة');await render()});
+  each('.galdel',async id=>{const p=ps.find(x=>x.id===id);
+    m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2>${p.quantity>0?'<button id="one">حذف قطعة واحدة</button>':''}<button class="bad" id="all">حذف المنتج كله</button><button class="alt" id="no">إلغاء</button></div></div>`);
+    const close=()=>$('#ask').remove();
+    $('#no').onclick=close;
+    click('#one',async()=>{
+      // لا ينقص إلا إذا لم يتغير العدد من جهاز آخر
+      const d=await api('products?id=eq.'+id+'&quantity=eq.'+p.quantity,{method:'PATCH',body:{quantity:p.quantity-1},prefer:'return=representation'});
+      if(d.length)say('حُذفت قطعة واحدة، الباقي '+(p.quantity-1));else say('لم يتم الحذف، راجع العدد وحاول من جديد',true);
+      await render()});
+    click('#all',async()=>{if(!confirm('نقل «'+p.name+'» كله ('+p.quantity+') إلى سلة المحذوفات؟'))return;
+      await api('products?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});delete cart[id];say('نُقل إلى السلة');await render()});
+  });
 },
 async home(m){
   const day=new Date();day.setHours(0,0,0,0);
