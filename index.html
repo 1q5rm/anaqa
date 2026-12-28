@@ -97,11 +97,14 @@ body:has(.gal) main{padding:6px}
 .total b{font-size:24px}
 .gal{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));}
 .box{border:2px solid #d4a94a;border-radius:12px;overflow:hidden;background:#fbf7ec}
-.gal div{border-left:1px solid #d4a94a;border-bottom:1px solid #d4a94a;padding:3px;text-align:center;overflow-wrap:anywhere;display:flex;flex-direction:column;justify-content:space-between}
-.gal img,.gal svg{width:100%;height:40px;object-fit:contain}
-.gal span{display:block;font-size:11px;line-height:1.25}
-.gal b{display:block;font-size:15px;line-height:1.2}
-.gal button{margin:2px 0 0;padding:1px;font-size:11px;border-radius:6px}
+.gal .cell{position:relative;height:96px;overflow:hidden;border-left:1px solid #d4a94a;border-bottom:1px solid #d4a94a}
+.gal .shot,.gal svg{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+.gal svg{height:calc(100% - 34px);padding:2px}
+.gal .cap{position:absolute;left:0;right:0;bottom:0;background:#fbf7ece6;padding:1px 2px 2px;text-align:center;overflow-wrap:anywhere}
+.gal .cap>span:first-child,.gal b{display:inline;font-size:11px;line-height:1.2}
+.gal b{font-size:12px;margin-inline-start:4px;background:#14100a;color:#fff;border-radius:6px;padding:0 5px;unicode-bidi:isolate}
+.gal .cap .act{display:flex}
+.gal button{margin:1px 0 0;padding:1px;font-size:11px;border-radius:6px}
 body:has(#login){padding:0!important;background:#05070a var(--hands) center/contain no-repeat;min-height:100vh;min-height:100dvh}
 body:has(#login) header{display:none}
 body:has(#login) main{min-height:100vh;min-height:100dvh;display:flex;align-items:center;padding:24px}
@@ -247,7 +250,7 @@ const art=(()=>{
 const pages={
 async gal(m){
   const ps=await api('products?select=id,name,quantity,image_path&deleted_at=is.null&order=name');
-  m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b></div><div class="gal">${ps.map(p=>`<div>${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
+  m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b></div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
   each('.galadd',async id=>{const p=ps.find(x=>x.id===id);
     m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2><small>كم قطعة تضيف؟</small><input id="addq" inputmode="numeric" value="1"><button id="ok">إضافة إلى المخزون</button><button class="alt" id="no">إلغاء</button></div></div>`);
     $('#no').onclick=()=>$('#ask').remove();
