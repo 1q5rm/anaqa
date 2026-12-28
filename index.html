@@ -102,6 +102,15 @@ body:has(.gal) main{padding:6px}
 .gal span{display:block;font-size:11px;line-height:1.25}
 .gal b{display:block;font-size:15px;line-height:1.2}
 .gal button{margin:2px 0 0;padding:1px;font-size:11px;border-radius:6px}
+body:has(#login){padding:0!important;background:#05070a var(--hands) center/contain no-repeat;min-height:100vh;min-height:100dvh}
+body:has(#login) header{display:none}
+body:has(#login) main{min-height:100vh;min-height:100dvh;display:flex;align-items:center;padding:24px}
+#login{width:100%;max-width:340px;margin:auto;background:#05070a99;border:1px solid #d4a94a;color:#f1d488;text-align:center}
+#login input{background:#fffffff0;color:#1d1b18}
+#login button{background:#d4a94a;color:#14100a;margin:0}
+.gal .act{display:flex;gap:2px}
+.gal .act button{flex:1;min-width:0}
+.gal button.galadd{background:#1c6b48}
 #ask{position:fixed;inset:0;z-index:8;background:#0008;display:flex;align-items:center;padding:20px}
 #ask .card{width:100%;max-width:420px;margin:auto}
 .book .go[data-id="gal"]{--c:#f9a8d4}
@@ -123,6 +132,7 @@ const money=n=>Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})+' 
 function num(v){const s=String(v).trim().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,]/g,'.');const n=s===''?NaN:Number(s);if(!(n>=0))throw Error('أدخل رقماً صحيحاً');return n}
 function int(v){const n=num(v);if(!Number.isInteger(n))throw Error('الكمية يجب أن تكون عدداً كاملاً');return n}
 const store={get(){try{return JSON.parse(localStorage.getItem('anaqa'))}catch{return null}},set(v){try{v?localStorage.setItem('anaqa',JSON.stringify(v)):localStorage.removeItem('anaqa')}catch{}}};
+document.body.style.setProperty('--hands',`url("${$('#splash img').src}")`);
 let session=store.get(),me=null,tab='home',cart={},manual=[],timer;
 
 function say(t,bad){const m=$('#msg');m.textContent=t;m.style.background=bad?'#a32d22':'#1c6b48';m.style.display='block';clearTimeout(timer);timer=setTimeout(()=>m.style.display='none',3500)}
@@ -237,7 +247,17 @@ const art=(()=>{
 const pages={
 async gal(m){
   const ps=await api('products?select=id,name,quantity,image_path&deleted_at=is.null&order=name');
-  m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b></div><div class="gal">${ps.map(p=>`<div>${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<button class="bad galdel" data-id="${p.id}">حذف</button>`:''}</div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
+  m.innerHTML=`<div class="box"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b></div><div class="gal">${ps.map(p=>`<div>${p.image_path?pic(p).replace('class="pic"','class="shot"'):art(p.name)}<span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}</div>`;
+  each('.galadd',async id=>{const p=ps.find(x=>x.id===id);
+    m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2><small>كم قطعة تضيف؟</small><input id="addq" inputmode="numeric" value="1"><button id="ok">إضافة إلى المخزون</button><button class="alt" id="no">إلغاء</button></div></div>`);
+    $('#no').onclick=()=>$('#ask').remove();
+    click('#ok',async()=>{
+      const n=int($('#addq').value);if(!n)throw Error('أدخل الكمية');
+      // لا يضيف إلا إذا لم يتغير العدد من جهاز آخر
+      const d=await api('products?id=eq.'+id+'&quantity=eq.'+p.quantity,{method:'PATCH',body:{quantity:p.quantity+n},prefer:'return=representation'});
+      if(d.length)say('تمت الإضافة، العدد الآن '+(p.quantity+n));else say('لم تتم الإضافة، راجع العدد وحاول من جديد',true);
+      await render()});
+  });
   each('.galdel',async id=>{const p=ps.find(x=>x.id===id);
     m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2>${p.quantity>0?'<button id="one">حذف قطعة واحدة</button>':''}<button class="bad" id="all">حذف المنتج كله</button><button class="alt" id="no">إلغاء</button></div></div>`);
     const close=()=>$('#ask').remove();
