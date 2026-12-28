@@ -13,6 +13,9 @@ h1{margin:0 0 4px;font-size:20px;color:#e0b65a}
 button{width:100%;border:0;border-radius:10px;padding:13px;font-size:16px;margin-top:8px;font-family:inherit;background:#d4a94a;color:#14100a;font-weight:700}
 button.red{background:#a32d2d;color:#fff}
 small{color:#9aa}
+select{width:100%;padding:10px;border-radius:8px;margin-top:6px;font-size:16px}
+.coin{display:grid;grid-template-columns:1fr 90px 70px;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid #ffffff14;font-size:13px}
+.coin svg{width:90px;height:30px;direction:ltr}
 input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:0;font-size:16px;margin-top:4px}
 .sig{border:2px solid #d4a94a;border-radius:10px;padding:8px;margin-top:8px}
 .row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #ffffff14;font-size:14px}
@@ -28,16 +31,24 @@ input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:0;f
 <button id="run"></button>
 <button class="red" id="panic">إيقاف طارئ وبيع الكل</button>
 <div class="card"><b>الصفقات المفتوحة</b><div id="open"></div></div>
-<div class="card"><b>تقييم العملات</b><div id="scores"></div></div>
+<div class="card"><b>أفضل 10 فرص</b><div id="scores"></div></div>
+<div class="card"><b>كل العملات وذبذباتها</b><br><small>للمشاهدة. التنبيهات تخص العملات التي تجتاز شروط الأمان فقط.</small>
+<button id="load">عرض / تحديث السوق</button>
+<input id="search" placeholder="ابحث باسم العملة" autocapitalize="characters" autocorrect="off">
+<select id="sort"><option value="swing">الأكثر تذبذباً اليوم</option><option value="up">الأكثر صعوداً</option><option value="down">الأكثر هبوطاً</option><option value="new">الأحدث</option><option value="old">الأقدم أولاً</option><option value="name">بالاسم</option></select>
+<div id="marketState" aria-live="polite"></div><div id="market"></div></div>
 <div class="card"><b>السجل</b><div id="log"></div></div>
 <script>
-const API='https://data-api.binance.vision/api/v3/', PAIRS=['BTCUSDT','ETHUSDT','SOLUSDT','XRPUSDT'];
+const API='https://data-api.binance.vision/api/v3/', MIN_VOLUME=10e6;
+// عملات مستقرة ونقدية لا فائدة من تداولها
+const STABLE=/^(USDC|FDUSD|TUSD|USDP|DAI|BUSD|USD1|USDE|XUSD|PYUSD|RLUSD|USDS|BFUSD|EUR|EURI|AEUR|GBP|TRY|BRL)USDT$/;
+let universe=[], universeAt=0, spreadOf={};
 const FEE=.001, SLIP=.0005, RISK=.005, DAY_LIMIT=.02, H=3600e3, KEY='anaqa-trader';
 const fresh=()=>({cash:100,pos:{},log:[],running:false,day:'',dayStart:100,last:{},cool:{},wins:0,losses:0,net:0});
 let S; try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch{S=fresh()}
-S.capital??=100; S.sig??={}; S.real??={}; S.lossDay??={day:'',v:0};
+S.seen??={}; S.capital??=100; S.sig??={}; S.real??={}; S.lossDay??={day:'',v:0};
 let audio=null;
-let prices={}, scores={}, busy=false, lock=null;
+let prices={}, busy=false, lock=null;
 const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
 const $=id=>document.getElementById(id);
 const note=t=>{S.log.unshift(new Date().toLocaleString('en-GB')+' — '+t);S.log=S.log.slice(0,60)};
@@ -150,42 +161,123 @@ function drawSignals(){
       note('بعت '+p+' بنتيجة '+pnl.toFixed(2)+' USDT');delete S.real[p]}]]);
   if(!$('signals').childElementCount)card(['لا توجد فرصة الآن'],[]);
 }
+// كل أزواج USDT ذات السيولة الكافية والفارق الصغير
+async function loadUniverse(){
+  if(Date.now()-universeAt<H&&universe.length)return;
+  const all=await get('ticker/24hr');
+  universe=all.filter(t=>{
+    const bid=+t.bidPrice, ask=+t.askPrice;
+    return t.symbol.endsWith('USDT')&&!STABLE.test(t.symbol)&&+t.quoteVolume>=MIN_VOLUME&&ask>0&&bid>0&&(ask-bid)/ask<=.002;
+  }).sort((x,y)=>y.quoteVolume-x.quoteVolume).map(t=>t.symbol);
+  universeAt=Date.now();
+}
+async function check(p,held,found){
+  const raw=await get('klines?symbol='+p+'&interval=1h&limit=500');
+  const all=raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+  if(!S.running)return;
+  const now=Date.now(), closed=all.filter(k=>k.t+H<=now), price=all[all.length-1].c;
+  const stale=!closed.length||now-(closed[closed.length-1].t+H)>H+300e3;
+  if(stale)throw Error('بيانات قديمة: '+p);
+  if(closed.length<250&&!held){S.seen[p]=[closed[closed.length-1].t,null];return}   // عملة جديدة: تاريخها قصير
+  prices[p]=price;
+  manage(p,all);
+  const a=run(closed);
+  watch(p,a,price);
+  const x=S.pos[p];
+  if(x){
+    const gain=price/x.entry-1, age=now-x.opened;
+    if(price<=x.stop)sell(p,price,'وقف الخسارة');
+    else if(gain>=(age>48*H?.03:age>24*H?.06:.12))sell(p,price,'جني الأرباح');
+    else if(a.exit&&a.time+H>x.opened)sell(p,price,'تغير الاتجاه');
+    else if(gain<0&&age>48*H)sell(p,price,'خاسرة منذ يومين');
+  }
+  const isNew=!S.seen[p]||S.seen[p][0]!==a.time;
+  S.seen[p]=[a.time,a.score];
+  if(isNew&&universe.includes(p)&&a.score>=75&&a.up&&a.rise<.08)found.push({p,a});
+}
 async function tick(){
   if(busy||!S.running)return; busy=true;
   try{
-    for(const p of PAIRS){
-      const raw=await get('klines?symbol='+p+'&interval=1h&limit=500');
-      const all=raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
-      if(!S.running)return;
-      const now=Date.now(), closed=all.filter(k=>k.t+H<=now), price=all[all.length-1].c;
-      if(closed.length<250||now-(closed[closed.length-1].t+H)>H+300e3)throw Error('بيانات قديمة أو ناقصة: '+p);
-      prices[p]=price;
-      manage(p,all);
-      const a=run(closed); scores[p]=a.score;
-      watch(p,a,price);
-      const x=S.pos[p];
-      if(x){
-        const gain=price/x.entry-1, age=now-x.opened;
-        if(price<=x.stop)sell(p,price,'وقف الخسارة');
-        else if(gain>=(age>48*H?.03:age>24*H?.06:.12))sell(p,price,'جني الأرباح');
-        else if(a.exit&&a.time+H>x.opened)sell(p,price,'تغير الاتجاه');
-        else if(gain<0&&age>48*H)sell(p,price,'خاسرة منذ يومين');
-      }
-      const day=new Date().toISOString().slice(0,10);
-      if(S.day!==day){S.day=day;S.dayStart=value()}
-      if(S.last[p]!==a.time){
-        S.last[p]=a.time;
-        if(a.score>=75&&a.up&&a.rise<.08){
-          const b=await get('ticker/bookTicker?symbol='+p);
-          if(S.running&&(+b.askPrice-+b.bidPrice)/+b.askPrice<=.002){buy(p,a,+b.askPrice);signal(p,a,+b.askPrice)}
-        }
-      }
-      save();
+    await loadUniverse();
+    const day=new Date().toISOString().slice(0,10);
+    const held=new Set([...Object.keys(S.pos),...Object.keys(S.real),...Object.keys(S.sig)]);
+    const lastClosed=Math.floor(Date.now()/H)*H-H;
+    // العملات المملوكة كل دقيقة، والبقية مرة مع كل شمعة جديدة
+    const list=[...held,...universe.filter(p=>!held.has(p)&&S.seen[p]?.[0]!==lastClosed)];
+    const found=[]; let failed=0;
+    for(let i=0;i<list.length&&S.running;i+=8){
+      await Promise.all(list.slice(i,i+8).map(p=>check(p,held.has(p),found).catch(e=>{failed++;if(held.has(p))note(e.message)})));
+      $('state').textContent='يفحص '+Math.min(i+8,list.length)+' من '+list.length+' عملة';
     }
-    $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB');
+    if(list.length&&failed===list.length)throw Error('تعذر الاتصال بمنصة Binance');
+    if(S.day!==day){S.day=day;S.dayStart=value()}
+    // الأفضل أولاً: أعلى تقييم ثم أعلى سيولة
+    found.sort((x,y)=>y.a.score-x.a.score||universe.indexOf(x.p)-universe.indexOf(y.p));
+    for(const {p,a} of found){
+      const b=await get('ticker/bookTicker?symbol='+p);
+      if(S.running&&(+b.askPrice-+b.bidPrice)/+b.askPrice<=.002){prices[p]=+b.askPrice;buy(p,a,+b.askPrice);signal(p,a,+b.askPrice)}
+    }
+    save();
+    $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB')+' — يراقب '+universe.length+' عملة';
   }catch(e){$('state').textContent=e.message+' — لن يُشترى شيء حتى يعود الاتصال'}
   finally{busy=false;draw()}
 }
+// ===== عرض السوق كله =====
+let market=[];
+async function loadMarket(){
+  const btn=$('load'); if(btn.disabled)return; btn.disabled=true;
+  try{
+    $('marketState').textContent='يجلب العملات…';
+    const all=await get('ticker/24hr');
+    const list=all.filter(t=>t.symbol.endsWith('USDT')&&+t.askPrice>0&&t.count>0).map(t=>({
+      p:t.symbol,price:+t.lastPrice,change:+t.priceChangePercent,
+      swing:+t.lowPrice>0?(t.highPrice/t.lowPrice-1)*100:0,volume:+t.quoteVolume,line:[],days:null}));
+    // آخر 30 يوماً لكل عملة: منها الخط البياني وعمرها
+    for(let i=0;i<list.length;i+=8){
+      await Promise.all(list.slice(i,i+8).map(async c=>{try{
+        const k=await get('klines?symbol='+c.p+'&interval=1M&limit=120');
+        const d=await get('klines?symbol='+c.p+'&interval=1d&limit=30');
+        c.days=Math.floor((Date.now()-(d.length<30?d[0][0]:k[0][0]))/(24*H));
+        c.line=d.map(x=>+x[4]);
+      }catch{}}));
+      $('marketState').textContent='يحمل '+Math.min(i+8,list.length)+' من '+list.length;
+    }
+    market=list; drawMarket();
+  }catch(e){$('marketState').textContent=e.message}
+  finally{btn.disabled=false}
+}
+const age=d=>d===null?'':d<30?'جديدة: '+d+' يوم':d<365?'حديثة: '+Math.floor(d/30)+' شهر':'قديمة: '+Math.floor(d/365)+' سنة';
+function spark(a){
+  const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg'), l=document.createElementNS(ns,'polyline');
+  svg.setAttribute('viewBox','0 0 90 30');
+  if(a.length>1){
+    const lo=Math.min(...a), r=Math.max(...a)-lo||1;
+    l.setAttribute('points',a.map((v,i)=>(i*90/(a.length-1)).toFixed(1)+','+(28-(v-lo)/r*26).toFixed(1)).join(' '));
+    l.setAttribute('fill','none');l.setAttribute('stroke-width','1.5');l.setAttribute('stroke',a[a.length-1]>=a[0]?'#3ddc97':'#ff6b6b');
+    svg.append(l);
+  }
+  return svg;
+}
+function drawMarket(){
+  const q=$('search').value.trim().toUpperCase(), by=$('sort').value;
+  const cmp={swing:(a,b)=>b.swing-a.swing,up:(a,b)=>b.change-a.change,down:(a,b)=>a.change-b.change,
+    new:(a,b)=>(a.days??1e9)-(b.days??1e9),old:(a,b)=>(b.days??-1)-(a.days??-1),name:(a,b)=>a.p.localeCompare(b.p)}[by];
+  const list=market.filter(c=>c.p.includes(q)).sort(cmp);
+  const box=document.createDocumentFragment();
+  for(const c of list){
+    const r=document.createElement('div');r.className='coin';
+    const info=document.createElement('div'), name=document.createElement('b'), tag=document.createElement('div'), num=document.createElement('div');
+    name.textContent=c.p.slice(0,-4);
+    tag.textContent=age(c.days)+(c.volume<MIN_VOLUME?' • سيولة ضعيفة':'');
+    info.append(name,tag);
+    num.dir='ltr';
+    for(const t of [fmt(c.price),(c.change>0?'+':'')+c.change.toFixed(2)+'%','↕ '+c.swing.toFixed(1)+'%']){const l=document.createElement('div');l.textContent=t;num.append(l)}
+    r.append(info,spark(c.line),num);box.append(r);
+  }
+  $('market').replaceChildren(box);
+  if(market.length)$('marketState').textContent=list.length+' عملة';
+}
+$('load').onclick=loadMarket; $('search').oninput=drawMarket; $('sort').onchange=drawMarket;
 function row(box,a,b){const r=document.createElement('div');r.className='row';for(const t of [a,b]){const s=document.createElement('span');s.textContent=t;if(t===b)s.dir='ltr';r.append(s)}box.append(r)}
 function draw(){
   drawSignals();
@@ -195,7 +287,9 @@ function draw(){
   for(const id of ['open','scores','log'])$(id).textContent='';
   for(const [p,x] of Object.entries(S.pos))row($('open'),p,prices[p]?((prices[p]/x.entry-1)*100).toFixed(2)+'%':'…');
   if(!Object.keys(S.pos).length)row($('open'),'لا توجد','');
-  for(const p of PAIRS)row($('scores'),p,scores[p]===undefined?'—':scores[p]+' / 100');
+  const best=Object.entries(S.seen).filter(([p,v])=>universe.includes(p)&&v[1]!==null).sort((x,y)=>y[1][1]-x[1][1]).slice(0,10);
+  for(const [p,v] of best)row($('scores'),p,v[1]+' / 100');
+  if(!best.length)row($('scores'),'تظهر بعد تشغيل المحرك','');
   for(const t of S.log)row($('log'),t,'');
 }
 // يبقي الشاشة مضاءة أثناء العمل
