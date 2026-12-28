@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="محرك Testnet">
+<title>محرك Testnet</title>
+<link rel="apple-touch-icon" href="icon.png?v=1">
+<style>
+body{margin:0;padding:12px;padding-top:max(12px,env(safe-area-inset-top));background:#04140f;color:#eee;font-family:-apple-system,system-ui,sans-serif}
+h1{margin:0;font-size:20px;color:#f1d488}
+small{color:#aab8b0}
+.card{background:#06211a;border:1px solid #d4a94a66;border-radius:14px;padding:10px;margin-top:10px}
+input,button{box-sizing:border-box;width:100%;border:0;border-radius:12px;padding:13px;margin-top:10px;font:700 16px inherit}
+button{background:#d4a94a;color:#14100a}
+button.red{background:#a32d2d;color:#fff}
+.log{padding:5px 0;border-bottom:1px solid #ffffff14;font-size:13px}
+</style>
+</head>
+<body>
+<h1>محرك الأناقة — Testnet</h1>
+<small>أوامر آلية على منصة Binance التجريبية برصيد تجريبي. يعمل والصفحة مفتوحة، ووقف الخسارة يبقى داخل Binance.</small>
+<form class="card" id="login" hidden><input id="em" type="email" placeholder="بريد المدير" autocomplete="username"><input id="pw" type="password" placeholder="كلمة المرور" autocomplete="current-password"><button>دخول</button></form>
+<div id="app" hidden>
+<div class="card"><div id="info">…</div><small id="state" aria-live="polite"></small></div>
+<button id="run"></button>
+<button class="red" id="panic">إيقاف وبيع الكل</button>
+</div>
+<div class="card"><b>السجل</b><div id="log"></div></div>
+<script>
+const URL_='https://zgidymuiongdrjzpzdfr.supabase.co', PUB='sb_publishable_lZkH4V61jAZgQQIsJf0yZA__8muL5CX';
+const DATA='https://data-api.binance.vision/api/v3/';
+const SYMBOLS=['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT'];
+const $=id=>document.getElementById(id);
+const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
+const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let session=read('anaqa-testnet'), logs=read('anaqa-testnet-log')||[], running=!!read('anaqa-testnet-on'), busy=false, lock=null;
+function note(t){logs.unshift(new Date().toLocaleString('en-GB')+' — '+t);logs=logs.slice(0,50);write('anaqa-testnet-log',logs);draw()}
+function draw(){
+  $('login').hidden=!!session;$('app').hidden=!session;$('run').textContent=running?'إيقاف مؤقت':'تشغيل المحرك';
+  $('log').textContent='';for(const t of logs){const d=document.createElement('div');d.className='log';d.textContent=t;$('log').append(d)}
+}
+async function auth(type,body){
+  const r=await fetch(URL_+'/auth/v1/token?grant_type='+type,{method:'POST',headers:{apikey:PUB,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){if(r.status<500){session=null;write('anaqa-testnet',null);draw()}throw Error('تعذر الدخول، تحقق من البريد وكلمة المرور')}
+  session={token:d.access_token,refresh:d.refresh_token,exp:Date.now()+(d.expires_in-60)*1000};write('anaqa-testnet',session);
+}
+async function server(body){
+  if(Date.now()>session.exp)await auth('refresh_token',{refresh_token:session.refresh});
+  const r=await fetch(URL_+'/functions/v1/trader-testnet',{method:'POST',headers:{apikey:PUB,Authorization:'Bearer '+session.token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(d.error||'خطأ في الخادم ('+r.status+')');
+  return d;
+}
+function ema(v,n){let e=v.slice(0,n).reduce((a,b)=>a+b,0)/n;const k=2/(n+1);for(const x of v.slice(n))e=x*k+e*(1-k);return e}
+function rsi(v,n=14){
+  let g=0,l=0;
+  for(let i=1;i<v.length;i++){const d=v[i]-v[i-1],up=Math.max(d,0),down=Math.max(-d,0);
+    if(i<=n){g+=up/n;l+=down/n}else{g=(g*(n-1)+up)/n;l=(l*(n-1)+down)/n}}
+  return l===0?100:100-100/(1+g/l);
+}
+// الإشارة من أسعار السوق الحقيقية، والتنفيذ في Testnet
+async function score(symbol){
+  const r=await fetch(DATA+'klines?symbol='+symbol+'&interval=5m&limit=80',{cache:'no-store'});
+  if(!r.ok)throw Error('تعذر جلب الأسعار');
+  const c=(await r.json()).slice(0,-1).map(k=>+k[4]);
+  if(c.length<30)return 0;
+  const fast=ema(c,9),slow=ema(c,21),m=rsi(c),p=c[c.length-1];
+  return 40*(fast>slow)+20*(p>fast)+25*(m>=50&&m<=68)+15*(p>c[c.length-4]);
+}
+async function status(){
+  const s=await server({action:'status'});
+  $('info').textContent='رصيد USDT التجريبي: '+s.usdt.toFixed(2)+' | ربح 24 ساعة: '+s.pnl.toFixed(2)+' | المفتوحة: '+(s.open.join('، ')||'لا يوجد');
+  return s;
+}
+async function tick(){
+  if(busy||!session)return;busy=true;
+  try{
+    let s=await status();
+    for(const p of SYMBOLS){
+      if(!running||s.open.length>=3)break;
+      if(s.open.includes(p)||await score(p)<80||!running)continue;
+      const r=await server({action:'buy',symbol:p});
+      if(r.bought){note('شراء '+p+' بسعر '+r.price.toPrecision(6)+' مع وقف خسارة وهدف');s=await status()}
+    }
+    $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB');
+  }catch(e){$('state').textContent=e instanceof TypeError?'لا يوجد اتصال':e.message}
+  finally{busy=false}
+}
+async function awake(){try{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock.request('screen');else if(!running&&lock){await lock.release();lock=null}}catch{}}
+function setRunning(v){running=v;write('anaqa-testnet-on',v);draw();awake()}
+$('login').onsubmit=async e=>{e.preventDefault();try{await auth('password',{email:$('em').value.trim(),password:$('pw').value});draw();tick()}catch(err){note(err.message)}};
+$('run').onclick=()=>{setRunning(!running);note(running?'بدأ المحرك':'أُوقف المحرك، وأوامر الحماية باقية في Binance');tick()};
+$('panic').onclick=async()=>{
+  if(!confirm('إيقاف المحرك وبيع كل الصفقات التجريبية؟'))return;
+  setRunning(false);
+  try{const r=await server({action:'closeAll'});note('بيع الكل: '+(r.closed.join('، ')||'لا صفقات'));await status()}catch(e){note('تعذر البيع: '+e.message)}
+};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){awake();tick()}});
+draw();awake();tick();setInterval(tick,60000);
+</script>
+</body>
+</html>
