@@ -72,7 +72,7 @@ nav button{background:none;font-size:13px;padding:10px 0;color:#93a8a4}nav butto
 <script>
 const URL_='https://zgidymuiongdrjzpzdfr.supabase.co', PUB='sb_publishable_lZkH4V61jAZgQQIsJf0yZA__8muL5CX';
 const DATA='https://data-api.binance.vision/api/v3/';
-const SYMBOLS=['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT'];
+const SYMBOLS='BTC ETH BNB SOL XRP ADA DOGE TRX AVAX LINK DOT LTC BCH NEAR UNI ATOM XLM ETC FIL APT ARB OP INJ SUI AAVE ICP HBAR VET ALGO SHIB'.split(' ').map(c=>c+'USDT');
 const $=id=>document.getElementById(id);
 const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -147,7 +147,7 @@ async function tick(){
     if(running){
       for(const e of (await server({action:'manage'})).events)note(e);
       s=await status();
-      const sig={};for(const p of SYMBOLS)sig[p]=await signal(p);
+      const sig={};await Promise.all(SYMBOLS.map(async p=>{sig[p]=await signal(p).catch(()=>({enter:false,exit:false,adx:0}))}));
       for(const p of s.open){
         if(!running||!sig[p]?.exit)continue;
         if((await server({action:'sell',symbol:p,reason:'انعكاس الاتجاه'})).sold)note('بيع '+p+' (انعكاس الاتجاه)');
@@ -156,8 +156,8 @@ async function tick(){
       // الأقوى اتجاهاً أولاً
       const best=SYMBOLS.filter(p=>sig[p].enter&&!s.open.includes(p)).sort((a,b)=>sig[b].adx-sig[a].adx);
       for(const p of best){
-        if(!running||s.open.length>=3)break;
-        const r=await server({action:'buy',symbol:p,reason:'اتجاه وزخم، ADX '+sig[p].adx.toFixed(0)});
+        if(!running||s.open.length>=5)break;
+        let r;try{r=await server({action:'buy',symbol:p,reason:'اتجاه وزخم، ADX '+sig[p].adx.toFixed(0)})}catch(e){note('تعذر شراء '+p+': '+e.message);continue}
         if(r.bought){note('شراء '+p+' بسعر '+r.price.toPrecision(6)+' مع وقف خسارة وهدف');s=await status()}
       }
     }
