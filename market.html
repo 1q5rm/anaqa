@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="سوق العملات">
+<title>سوق العملات</title>
+<link rel="apple-touch-icon" href="icon.png?v=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#04140f;color:#eee;font-family:-apple-system,system-ui,sans-serif}
+header{position:sticky;top:0;background:#04140f;padding:12px;padding-top:max(12px,env(safe-area-inset-top));border-bottom:1px solid #d4a94a55}
+h1{margin:0;font-size:20px;color:#f1d488}
+small{color:#aab8b0}
+input,select{width:100%;margin-top:8px;padding:11px;border:0;border-radius:10px;font:16px inherit;background:#fff;color:#111}
+.row{display:grid;grid-template-columns:1fr auto 84px;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid #ffffff14}
+.row b,.price{direction:ltr;text-align:left}
+.price{font-variant-numeric:tabular-nums;transition:color .6s}
+.pct{direction:ltr;text-align:center;border-radius:8px;padding:5px;font-weight:700;font-size:13px;color:#fff;background:#555}
+.up .pct{background:#168a5a}.down .pct{background:#b03636}
+.price.rise{color:#2ee59d;transition:none}.price.fall{color:#ff5c6c;transition:none}
+</style>
+</head>
+<body>
+<header>
+<h1>سوق Binance Spot (مقابل USDT)</h1>
+<small id="state" aria-live="polite">جارٍ التحميل…</small>
+<input id="q" placeholder="ابحث عن عملة، مثل BTC" autocomplete="off" autocapitalize="characters">
+<select id="sort"><option value="volume">الأكثر تداولاً</option><option value="up">الأكثر ارتفاعاً</option><option value="down">الأكثر هبوطاً</option><option value="name">حسب الاسم</option></select>
+</header>
+<main id="list"></main>
+<script>
+const $=id=>document.getElementById(id);
+const rows=new Map();
+let data=[], busy=false;
+const fmt=v=>v>=1?v.toLocaleString('en-US',{maximumFractionDigits:v>=100?2:4}):v.toFixed(8).replace(/0+$/,'');
+function row(s){
+  let r=rows.get(s);
+  if(!r){
+    const el=document.createElement('div'),name=document.createElement('b'),price=document.createElement('span'),pct=document.createElement('span');
+    name.textContent=s.slice(0,-4);price.className='price';pct.className='pct';el.append(name,price,pct);
+    rows.set(s,r={el,price,pct,last:null});
+  }
+  return r;
+}
+function draw(){
+  const q=$('q').value.trim().toUpperCase(),by=$('sort').value;
+  const order={volume:(a,b)=>b.volume-a.volume,up:(a,b)=>b.change-a.change,down:(a,b)=>a.change-b.change,name:(a,b)=>a.symbol.localeCompare(b.symbol)}[by];
+  $('list').replaceChildren(...data.filter(c=>c.symbol.slice(0,-4).includes(q)).sort(order).map(c=>row(c.symbol).el));
+}
+async function load(){
+  if(busy||document.hidden)return;busy=true;
+  try{
+    const res=await fetch('https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI',{cache:'no-store',signal:AbortSignal.timeout(20000)});
+    if(!res.ok)throw Error();
+    // العملات المتوقفة لا صفقات لها خلال 24 ساعة
+    data=(await res.json()).filter(t=>t.symbol.endsWith('USDT')&&t.count>0&&+t.openPrice>0)
+      .map(t=>({symbol:t.symbol,price:+t.lastPrice,change:(t.lastPrice/t.openPrice-1)*100,volume:+t.quoteVolume}));
+    for(const c of data){
+      const r=row(c.symbol);
+      r.price.textContent=fmt(c.price);
+      r.pct.textContent=(c.change>=0?'+':'')+c.change.toFixed(2)+'%';
+      r.el.className='row '+(c.change>0?'up':c.change<0?'down':'');
+      if(r.last!==null&&c.price!==r.last){
+        const k=c.price>r.last?'rise':'fall';r.price.classList.add(k);setTimeout(()=>r.price.classList.remove(k),900);
+      }
+      r.last=c.price;
+    }
+    draw();
+    $('state').textContent=data.length+' عملة · آخر تحديث '+new Date().toLocaleTimeString('en-GB');
+  }catch{$('state').textContent='تعذر التحديث، تحقق من الإنترنت'}
+  finally{busy=false}
+}
+$('q').oninput=draw;$('sort').onchange=draw;
+document.addEventListener('visibilitychange',load);
+load();setInterval(load,10000);
+</script>
+</body>
+</html>
