@@ -442,20 +442,11 @@ async home(m){
   const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
   <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±']].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small></div>`).join('')}</div>
-  <div class="card" style="display:block"><h2>💰 تسجيل دين</h2><input id="dn" list="dl" placeholder="اسم الزبون" autocomplete="off"><datalist id="dl">${cs.filter(c=>!c.deleted_at).map(c=>`<option value="${esc(c.name)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="مبلغ الدين"><button id="dadd">أضف الدين</button></div>
   ${camBtn}<div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
   each('.go',async t=>{tab=t;await render()});
   bindCam();rise(m);
-  click('#dadd',async()=>{
-    const name=$('#dn').value.trim();if(!name)throw Error('اكتب اسم الزبون');
-    const amount=num($('#da').value);if(!amount)throw Error('اكتب مبلغ الدين');
-    if(!(await reachable()))throw Error('تسجيل الدين يحتاج إلى الإنترنت');
-    const c=cs.find(x=>!x.deleted_at&&x.name.trim()===name)||(await post('customers',{name},'return=representation'))[0];
-    await rpc('create_sale',{p_items:[{name:'دين',quantity:1,price:amount,cost:0}],p_payment_method:'credit',p_customer_id:c.id});
-    say('سُجل الدين على '+name);await render();
-  });
   await loadCounts();
 },
 async sales(m){
