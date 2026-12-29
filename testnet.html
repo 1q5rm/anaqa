@@ -26,6 +26,7 @@ button.red{background:#a32d2d;color:#fff}
 <div class="card"><div id="info">…</div><small id="state" aria-live="polite"></small></div>
 <button id="run"></button>
 <button class="red" id="panic">إيقاف وبيع الكل</button>
+<div class="card"><b>الصفقات المفتوحة</b><div id="pos">…</div></div>
 </div>
 <div class="card"><b>السجل</b><div id="log"></div></div>
 <script>
@@ -54,36 +55,69 @@ async function server(body){
   if(!r.ok)throw Error(d.error||'خطأ في الخادم ('+r.status+')');
   return d;
 }
-function ema(v,n){let e=v.slice(0,n).reduce((a,b)=>a+b,0)/n;const k=2/(n+1);for(const x of v.slice(n))e=x*k+e*(1-k);return e}
+// مؤشرات استراتيجية EleganceStrategy على شموع 15 دقيقة
+function emaS(v,n){const out=Array(v.length).fill(NaN),k=2/(n+1);let e=v.slice(0,n).reduce((a,b)=>a+b,0)/n;out[n-1]=e;for(let i=n;i<v.length;i++)out[i]=e=v[i]*k+e*(1-k);return out}
 function rsi(v,n=14){
   let g=0,l=0;
   for(let i=1;i<v.length;i++){const d=v[i]-v[i-1],up=Math.max(d,0),down=Math.max(-d,0);
     if(i<=n){g+=up/n;l+=down/n}else{g=(g*(n-1)+up)/n;l=(l*(n-1)+down)/n}}
   return l===0?100:100-100/(1+g/l);
 }
+function adx(h,l,c,n=14){
+  let tr=0,p=0,m=0,a=0,count=0;
+  for(let i=1;i<c.length;i++){
+    const up=h[i]-h[i-1],dn=l[i-1]-l[i],t=Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1]));
+    const P=up>dn&&up>0?up:0,M=dn>up&&dn>0?dn:0;
+    if(i<=n){tr+=t;p+=P;m+=M;if(i<n)continue}else{tr+=t-tr/n;p+=P-p/n;m+=M-m/n}
+    const dx=p+m?100*Math.abs(p-m)/(p+m):0;
+    if(++count<=n)a+=dx/n;else a=(a*(n-1)+dx)/n;
+  }
+  return a;
+}
+function analyze(k){
+  const h=k.map(x=>+x[2]),l=k.map(x=>+x[3]),c=k.map(x=>+x[4]),v=k.map(x=>+x[5]),i=c.length-1;
+  const fast=emaS(c,20)[i],slow=emaS(c,50)[i],trend=emaS(c,200)[i];
+  const e12=emaS(c,12),e26=emaS(c,26),macd=c.map((_,j)=>e12[j]-e26[j]).slice(25),sig=emaS(macd,9);
+  const M=macd[macd.length-1],S=sig[sig.length-1],R=rsi(c),A=adx(h,l,c),vm=v.slice(-20).reduce((a,b)=>a+b,0)/20;
+  const exits=(R>75)+(fast<slow)+(M<S);
+  return {enter:fast>slow&&c[i]>trend&&R>=40&&R<=65&&M>S&&A>20&&v[i]>vm&&v[i]>0,exit:exits>=2,adx:A};
+}
 // الإشارة من أسعار السوق الحقيقية، والتنفيذ في Testnet
-async function score(symbol){
-  const r=await fetch(DATA+'klines?symbol='+symbol+'&interval=5m&limit=80',{cache:'no-store'});
+async function signal(symbol){
+  const r=await fetch(DATA+'klines?symbol='+symbol+'&interval=15m&limit=500',{cache:'no-store'});
   if(!r.ok)throw Error('تعذر جلب الأسعار');
-  const c=(await r.json()).slice(0,-1).map(k=>+k[4]);
-  if(c.length<30)return 0;
-  const fast=ema(c,9),slow=ema(c,21),m=rsi(c),p=c[c.length-1];
-  return 40*(fast>slow)+20*(p>fast)+25*(m>=50&&m<=68)+15*(p>c[c.length-4]);
+  const k=(await r.json()).slice(0,-1);
+  return k.length<200?{enter:false,exit:false,adx:0}:analyze(k);
 }
 async function status(){
   const s=await server({action:'status'});
-  $('info').textContent='رصيد USDT التجريبي: '+s.usdt.toFixed(2)+' | ربح 24 ساعة: '+s.pnl.toFixed(2)+' | المفتوحة: '+(s.open.join('، ')||'لا يوجد');
+  $('info').textContent='رصيد USDT التجريبي: '+s.usdt.toFixed(2)+' | ربح 24 ساعة: '+s.pnl.toFixed(2)+(s.halted?' | ⛔ توقف الشراء: بلغ أقصى تراجع 8%':'');
+  $('pos').textContent='';
+  for(const p of s.positions){const d=document.createElement('div');d.className='log';
+    d.textContent=p.symbol+' | الكمية '+(+p.qty.toPrecision(6))+' | شراء '+(+p.entry.toPrecision(6))+' | الآن '+(+p.price.toPrecision(6))+' | '+(p.entry?((p.price/p.entry-1)*100).toFixed(2):'0')+'%';$('pos').append(d)}
+  if(!s.positions.length)$('pos').textContent='لا توجد';
   return s;
 }
 async function tick(){
   if(busy||!session)return;busy=true;
   try{
     let s=await status();
-    for(const p of SYMBOLS){
-      if(!running||s.open.length>=3)break;
-      if(s.open.includes(p)||await score(p)<80||!running)continue;
-      const r=await server({action:'buy',symbol:p});
-      if(r.bought){note('شراء '+p+' بسعر '+r.price.toPrecision(6)+' مع وقف خسارة وهدف');s=await status()}
+    if(running){
+      for(const e of (await server({action:'manage'})).events)note(e);
+      s=await status();
+      const sig={};for(const p of SYMBOLS)sig[p]=await signal(p);
+      for(const p of s.open){
+        if(!running||!sig[p]?.exit)continue;
+        if((await server({action:'sell',symbol:p,reason:'انعكاس الاتجاه'})).sold)note('بيع '+p+' (انعكاس الاتجاه)');
+      }
+      s=await status();
+      // الأقوى اتجاهاً أولاً
+      const best=SYMBOLS.filter(p=>sig[p].enter&&!s.open.includes(p)).sort((a,b)=>sig[b].adx-sig[a].adx);
+      for(const p of best){
+        if(!running||s.open.length>=3)break;
+        const r=await server({action:'buy',symbol:p,reason:'اتجاه وزخم، ADX '+sig[p].adx.toFixed(0)});
+        if(r.bought){note('شراء '+p+' بسعر '+r.price.toPrecision(6)+' مع وقف خسارة وهدف');s=await status()}
+      }
     }
     $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB');
   }catch(e){$('state').textContent=e instanceof TypeError?'لا يوجد اتصال':e.message}
