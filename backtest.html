@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>اختبار استراتيجية الأناقة</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:12px;padding-top:max(12px,env(safe-area-inset-top));background:#020b10;color:#eaf2f0;font-family:-apple-system,system-ui,sans-serif}
+h1{margin:0;font-size:20px;color:#f3c332}small{color:#93a8a4}
+.card{background:#061a1f;border:1px solid #14504a;border-radius:14px;padding:11px;margin-top:9px}
+select,button{width:100%;border:0;border-radius:11px;padding:12px;margin-top:8px;font:700 16px inherit}
+button{background:#f3c332;color:#14100a}button:disabled{opacity:.5}
+.line{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #ffffff12;font-size:14px}
+.line b{direction:ltr}.g{color:#2ee59d}.r{color:#ff5c6c}
+</style>
+</head>
+<body>
+<h1>اختبار استراتيجية الأناقة</h1>
+<small>يحاكي قواعد محركك على أسعار Binance السابقة. لا يرسل أي أمر ولا يحتاج إلى دخول.</small>
+<div class="card">
+<label>المدة<select id="months"><option value="3">3 أشهر</option><option value="6" selected>6 أشهر</option><option value="12">سنة</option></select></label>
+<label>انزلاق السعر لكل أمر سوق<select id="slip"><option value="0.0005">0.05%</option><option value="0.001">0.10%</option><option value="0.002">0.20%</option></select></label>
+<button id="go">ابدأ الاختبار</button>
+<small id="state" aria-live="polite">قد يستغرق عدة دقائق. أبقِ الصفحة مفتوحة.</small>
+</div>
+<div id="out"></div>
+<div class="card"><small>حدود الدقة: الفحص عند إغلاق كل 15 دقيقة (محركك يفحص كل دقيقة)، وإذا لامست الشمعة الوقف والهدف معاً يُحسب الوقف، ويُفترض أنه يعمل 24 ساعة. العملات مختارة من قائمة اليوم، وهذا يميل إلى تجميل النتيجة. النتيجة الماضية لا تضمن المستقبل.</small></div>
+<script>
+const DATA='https://data-api.binance.vision/api/v3/';
+const SYMBOLS='BTC ETH BNB SOL XRP ADA DOGE TRX AVAX LINK DOT LTC BCH NEAR UNI ATOM XLM ETC FIL APT ARB OP INJ SUI AAVE ICP HBAR VET ALGO SHIB'.split(' ').map(c=>c+'USDT');
+const STEP=900e3, FEE=0.001, SIZE=15, MAX_OPEN=5, DAY_LOSS=2, MAX_DD=8, SL=0.02, TP=0.025;
+const $=id=>document.getElementById(id), sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+// مؤشرات المحرك نفسها محسوبة لكل الشموع دفعة واحدة
+function ema(v,n,from=0){const out=new Float64Array(v.length).fill(NaN),k=2/(n+1);let e=0;
+  for(let i=from;i<v.length;i++){const j=i-from;if(j<n){e+=v[i]/n;if(j===n-1)out[i]=e}else out[i]=e=v[i]*k+e*(1-k)}return out}
+function prepare(k){
+  const N=k.length,col=i=>Float64Array.from(k,x=>+x[i]);
+  const t=col(0),o=col(1),h=col(2),l=col(3),c=col(4),v=col(5);
+  const fast=ema(c,20),slow=ema(c,50),trend=ema(c,200),a=ema(c,12),b=ema(c,26);
+  const macd=c.map((_,i)=>a[i]-b[i]),sig=ema(macd,9,25);
+  const enter=new Uint8Array(N),exit=new Uint8Array(N),adx=new Float64Array(N);
+  let g=0,ls=0,tr=0,p=0,m=0,ad=0,count=0,vol=0;
+  for(let i=0;i<N;i++){
+    vol+=v[i];if(i>=20)vol-=v[i-20];
+    if(!i)continue;
+    const d=c[i]-c[i-1],up=Math.max(d,0),dn=Math.max(-d,0);
+    if(i<=14){g+=up/14;ls+=dn/14}else{g=(g*13+up)/14;ls=(ls*13+dn)/14}
+    const hu=h[i]-h[i-1],ld=l[i-1]-l[i],T=Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1]));
+    const P=hu>ld&&hu>0?hu:0,M=ld>hu&&ld>0?ld:0;
+    if(i<=14){tr+=T;p+=P;m+=M}else{tr+=T-tr/14;p+=P-p/14;m+=M-m/14}
+    if(i>=14){const dx=p+m?100*Math.abs(p-m)/(p+m):0;if(++count<=14)ad+=dx/14;else ad=(ad*13+dx)/14}
+    adx[i]=ad;
+    if(i<199)continue;
+    const R=ls===0?100:100-100/(1+g/ls);
+    enter[i]=fast[i]>slow[i]&&c[i]>trend[i]&&R>=40&&R<=65&&macd[i]>sig[i]&&ad>20&&v[i]>vol/20?1:0;
+    exit[i]=(R>75)+(fast[i]<slow[i])+(macd[i]<sig[i])>=2?1:0;
+  }
+  return {t,o,h,l,c,enter,exit,adx};
+}
+
+// محاكاة المحفظة. limits=false تلغي حد اليوم وتوقف التراجع
+function simulate(set,start,end,slip,limits){
+  const names=Object.keys(set),ptr={},last={},open=new Map(),trades=[];
+  let total=0,peak=0,dd=0,halt=0,recent=[];
+  for(const s of names){let i=0;const t=set[s].t;while(i<t.length&&t[i]<start)i++;ptr[s]=i}
+  const close=(s,price,now)=>{const p=open.get(s),qty=SIZE/p.entry;
+    const pnl=qty*price*(1-FEE)-SIZE*(1+FEE);
+    open.delete(s);last[s]=now;total+=pnl;peak=Math.max(peak,total);dd=Math.max(dd,peak-total);
+    trades.push({s,pnl});recent.push([now,pnl]);if(limits&&!halt&&peak-total>=MAX_DD)halt=now};
+  let pending=[];
+  for(let now=start;now<end;now+=STEP){
+    const idx={};
+    for(const s of names){const d=set[s];let i=ptr[s];while(i<d.t.length&&d.t[i]<now)i++;ptr[s]=i;if(d.t[i]===now)idx[s]=i}
+    // الشراء بسعر افتتاح الشمعة التالية للإشارة
+    for(const s of pending){
+      if(open.size>=MAX_OPEN)break;const i=idx[s];if(i===undefined)continue;
+      recent=recent.filter(x=>x[0]>now-864e5);
+      if(limits&&(halt||-Math.min(recent.reduce((a,x)=>a+x[1],0),0)+(open.size+1)*SIZE*(SL+0.003)>DAY_LOSS))continue;
+      const entry=set[s].o[i]*(1+slip);
+      open.set(s,{entry,stop:entry*(1-SL),target:entry*(1+TP),at:now});last[s]=now;
+    }
+    for(const [s,p] of [...open]){
+      const i=idx[s];if(i===undefined)continue;const d=set[s],done=now+STEP;
+      if(d.l[i]<=p.stop){close(s,Math.min(p.stop,d.o[i])*(1-slip),done);continue}
+      if(d.h[i]>=p.target){close(s,p.target,done);continue}
+      const c=d.c[i],net=c/p.entry-1-0.002,age=(done-p.at)/60e3;
+      const goal=age>=240?0:age>=120?0.008:age>=60?0.015:0.025;
+      if(net>=goal){close(s,c*(1-slip),done);continue}
+      if(c>=p.entry*1.02&&c*0.99>p.stop*1.002)p.stop=c*0.99;
+      if(d.exit[i])close(s,c*(1-slip),done);
+    }
+    pending=names.filter(s=>idx[s]!==undefined&&set[s].enter[idx[s]]&&!open.has(s)&&now+STEP-(last[s]??0)>=3600e3)
+      .sort((a,b)=>set[b].adx[idx[b]]-set[a].adx[idx[a]]);
+  }
+  for(const s of [...open.keys()]){const d=set[s];close(s,d.c[d.c.length-1]*(1-slip),end)}
+  return {trades,total,dd,halt};
+}
+
+async function page(url){
+  for(let n=0;;n++){
+    try{const r=await fetch(url,{signal:AbortSignal.timeout(20000)});
+      if(r.ok)return await r.json();
+      if(r.status===400)return null;
+      if(r.status===429||r.status===418)await sleep(60000);
+    }catch(e){if(n>=4)throw e}
+    if(n>=4)throw Error('تعذر جلب البيانات');
+    await sleep(1000*(n+1));
+  }
+}
+async function history(symbol,from,end){
+  const all=[];
+  for(let at=from;at<end;){
+    const k=await page(DATA+'klines?symbol='+symbol+'&interval=15m&limit=1000&startTime='+at+'&endTime='+(end-1));
+    if(!k||!k.length)break;
+    all.push(...k);at=k[k.length-1][0]+STEP;
+  }
+  return all;
+}
+
+function card(title,rows){
+  const d=document.createElement('div');d.className='card';
+  const h=document.createElement('b');h.textContent=title;d.append(h);
+  for(const [a,b,cls] of rows){const l=document.createElement('div');l.className='line';
+    const x=document.createElement('span'),y=document.createElement('b');x.textContent=a;y.textContent=b;y.className=cls||'';l.append(x,y);d.append(l)}
+  $('out').append(d);
+}
+const sign=v=>(v>0?'+':'')+v.toFixed(2), tone=v=>v>0?'g':v<0?'r':'';
+function report(title,r){
+  const win=r.trades.filter(t=>t.pnl>0),loss=r.trades.filter(t=>t.pnl<=0),sum=a=>a.reduce((x,t)=>x+t.pnl,0);
+  const rows=[['صافي الربح (رأس مال 100)',sign(r.total)+' USDT',tone(r.total)],['عدد الصفقات',r.trades.length],
+    ['نسبة الرابحة',r.trades.length?(100*win.length/r.trades.length).toFixed(1)+'%':'—'],
+    ['متوسط الربح',win.length?sign(sum(win)/win.length):'—','g'],['متوسط الخسارة',loss.length?sign(sum(loss)/loss.length):'—','r'],
+    ['أكبر تراجع',r.dd.toFixed(2)+' USDT','r']];
+  if(r.halt)rows.push(['توقف الشراء عند تراجع 8% في',new Date(r.halt).toLocaleDateString('en-GB'),'r']);
+  card(title,rows);
+}
+async function run(){
+  $('go').disabled=true;$('out').textContent='';
+  let lock;try{lock=await navigator.wakeLock.request('screen')}catch{}
+  try{
+    const end=Math.floor(Date.now()/STEP)*STEP,start=end-Number($('months').value)*30*864e5,slip=Number($('slip').value);
+    const set={},missing=[],queue=[...SYMBOLS];let done=0;
+    await Promise.all([1,2,3,4].map(async()=>{
+      for(let s;(s=queue.shift());){
+        const k=await history(s,start-500*STEP,end);
+        if(k.length<300)missing.push(s);else set[s]=prepare(k);
+        $('state').textContent='تم تحميل '+(++done)+' من '+SYMBOLS.length+' عملة';
+      }
+    }));
+    if(!Object.keys(set).length)throw Error('لم تصل أي بيانات');
+    $('state').textContent='جارٍ الحساب…';await sleep(50);
+    const real=simulate(set,start,end,slip,true),free=simulate(set,start,end,slip,false);
+    report('كما يعمل محركك (مع حدود الخسارة)',real);
+    report('الاستراتيجية وحدها (دون حدود)',free);
+    const hold=s=>{const d=set[s];let i=0;while(d.t[i]<start)i++;return (d.c[d.c.length-1]/d.o[i]-1)*100};
+    const avg=Object.keys(set).reduce((a,s)=>a+hold(s),0)/Object.keys(set).length;
+    card('للمقارنة: شراء واحتفاظ',[['BTC',set.BTCUSDT?sign(hold('BTCUSDT'))+'%':'—',set.BTCUSDT?tone(hold('BTCUSDT')):''],['متوسط العملات',sign(avg)+'%',tone(avg)]]);
+    const by={};for(const t of free.trades)by[t.s]=(by[t.s]||0)+t.pnl;
+    card('الربح لكل عملة (دون حدود)',Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([s,v])=>[s.slice(0,-4),sign(v),tone(v)]));
+    $('state').textContent='انتهى'+(missing.length?' · بلا بيانات كافية: '+missing.join(' '):'');
+  }catch(e){$('state').textContent=e instanceof TypeError?'لا يوجد اتصال':e.message}
+  finally{$('go').disabled=false;lock?.release()}
+}
+$('go').onclick=run;
+</script>
+</body>
+</html>
