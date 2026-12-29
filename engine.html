@@ -5,47 +5,69 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="محرك الأناقة">
-<title>محرك الأناقة</title>
+<title>الأناقة AI Trader</title>
 <link rel="apple-touch-icon" href="icon.png?v=1">
 <style>
-body{margin:0;padding:12px;padding-top:max(12px,env(safe-area-inset-top));background:#04140f;color:#eee;font-family:-apple-system,system-ui,sans-serif}
-h1{margin:0;font-size:20px;color:#f1d488}
-small{color:#aab8b0}
-.card{background:#06211a;border:1px solid #d4a94a66;border-radius:14px;padding:10px;margin-top:10px}
-input,button{box-sizing:border-box;width:100%;border:0;border-radius:12px;padding:13px;margin-top:10px;font:700 16px inherit}
-button{background:#d4a94a;color:#14100a}
-button.red{background:#a32d2d;color:#fff}
-.log{padding:5px 0;border-bottom:1px solid #ffffff14;font-size:13px}
-select{width:100%;margin-top:8px;padding:11px;border:0;border-radius:10px;font:16px inherit;background:#fff;color:#111}
-summary{font-weight:700}
-h2{margin:18px 0 0;font-size:17px;color:#f1d488}
-.bar{position:sticky;top:0;background:#04140f;padding:6px 0;padding-top:max(6px,env(safe-area-inset-top));border-bottom:1px solid #d4a94a55}
-.bar input,.bar select{margin-top:6px;padding:11px}
-.row.bot b::after{content:' ★';color:#f1d488}
-.row{display:grid;grid-template-columns:1fr auto 84px;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid #ffffff14}
-.row b,.price{direction:ltr;text-align:left}
-.price{font-variant-numeric:tabular-nums;transition:color .6s}
-.pct{direction:ltr;text-align:center;border-radius:8px;padding:5px;font-weight:700;font-size:13px;color:#fff;background:#555}
+*{box-sizing:border-box}
+body{margin:0;padding:10px 10px calc(78px + env(safe-area-inset-bottom));background:#020b10;color:#eaf2f0;font-family:-apple-system,system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:env(safe-area-inset-top)}
+h1{margin:0;font-size:24px;color:#f3c332}h1 small{display:block;font-size:12px;letter-spacing:2px}
+small{color:#93a8a4}
+.badge{border:1px solid #f3c33288;color:#f3c332;border-radius:20px;padding:5px 10px;font-size:11px;text-align:center}
+.card{background:#061a1f;border:1px solid #14504a;border-radius:14px;padding:11px;margin-top:9px}
+input,button,select{width:100%;border:0;border-radius:11px;padding:12px;font:700 16px inherit}
+button{background:#0f3a35;color:#eaf2f0}
+form input,form button{margin-top:8px}
+form button{background:#f3c332;color:#14100a}
+.ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}
+#run{background:linear-gradient(#19c964,#0c8a46)}#run.on{background:#9a7412}
+#panic{background:linear-gradient(#e5484d,#9d1f2b)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tiles .card{margin-top:9px}.tiles b{display:block;direction:ltr;text-align:right;font-size:19px;margin-top:5px}
+.g{color:#2ee59d}.r{color:#ff5c6c}
+.tf{display:flex;gap:4px;direction:ltr;margin:8px 0}.tf button{padding:7px;font-size:13px}.tf button.on{background:#16a35a}
+canvas{display:block;width:100%;height:220px}
+.line{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.log{padding:7px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.bar{position:sticky;top:0;background:#020b10;padding:6px 0}
+.bar input,.bar select{margin-top:6px;background:#fff;color:#111}
+.row{display:grid;grid-template-columns:1fr auto 84px;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid #ffffff12}
+.row b,.price{direction:ltr;text-align:left}.row.bot b::after{content:' ★';color:#f3c332}
+.price{font-variant-numeric:tabular-nums;transition:color .6s}.price.rise{color:#2ee59d}.price.fall{color:#ff5c6c}
+.pct{direction:ltr;text-align:center;border-radius:8px;padding:5px;font-weight:700;font-size:13px;background:#555}
 .up .pct{background:#168a5a}.down .pct{background:#b03636}
-.price.rise{color:#2ee59d;transition:none}.price.fall{color:#ff5c6c;transition:none}
+nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px 8px max(8px,env(safe-area-inset-bottom));background:#04141a;border-top:1px solid #14504a}
+nav button{background:none;font-size:13px;padding:10px 0;color:#93a8a4}nav button.on{background:#0c6b3c;color:#fff}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
-<h1>محرك الأناقة</h1>
-<small>أوامر آلية على منصة Binance التجريبية برصيد تجريبي. يعمل والصفحة مفتوحة، ووقف الخسارة يبقى داخل Binance.</small>
+<header><h1>الأناقة<small>AI TRADER</small></h1><div class="badge">Binance Spot Testnet<br>أموال تجريبية</div></header>
 <form class="card" id="login" hidden><input id="em" type="email" placeholder="بريد المدير" autocomplete="username"><input id="pw" type="password" placeholder="كلمة المرور" autocomplete="current-password"><button>دخول</button></form>
 <div id="app" hidden>
-<div class="card"><div id="info">…</div><small id="state" aria-live="polite"></small></div>
-<button id="run"></button>
-<button class="red" id="panic">إيقاف وبيع الكل</button>
-<div class="card"><b>الصفقات المفتوحة</b><div id="pos">…</div></div>
+<div class="card"><b id="engine"></b><br><small id="state" aria-live="polite"></small><br><small>يعمل والصفحة مفتوحة، ووقف الخسارة يبقى داخل Binance.</small></div>
+<div class="ctl"><button id="run"></button><button id="panic">إيقاف وبيع الكل</button></div>
 </div>
-<details class="card"><summary>السجل</summary><div id="log"></div></details>
-<h2>سوق Binance Spot (مقابل USDT)</h2>
+<section data-tab="home">
+<div class="tiles">
+<div class="card"><small>ربح/خسارة 24 ساعة (USDT)</small><b id="pnl">—</b></div>
+<div class="card"><small>رصيد USDT المتاح</small><b id="usdt">—</b></div>
+<div class="card"><small>قيمة الصفقات المفتوحة</small><b id="held">—</b></div>
+<div class="card"><small>الصفقات المفتوحة</small><b id="count">—</b></div>
+</div>
+<div class="card"><select id="sym"></select>
+<div class="tf" id="tf"></div><canvas id="chart"></canvas>
+<small><span style="color:#2fb8ff">● MA7</span> <span style="color:#ff9f1c">● MA25</span> <span style="color:#a66bff">● MA99</span></small></div>
+<div class="card"><b>إشارة الاستراتيجية (15 دقيقة)</b><div id="signal">…</div></div>
+</section>
+<section data-tab="trades" hidden><div class="card"><b>الصفقات المفتوحة</b><div id="pos">سجّل الدخول لعرضها</div></div></section>
+<section data-tab="log" hidden><div class="card"><b>سجل المحرك</b><div id="log"></div></div></section>
+<section data-tab="coins" hidden>
 <small id="mstate" aria-live="polite">جارٍ التحميل…</small><br><small>★ العملات التي يتداولها المحرك</small>
 <div class="bar"><input id="q" placeholder="ابحث عن عملة، مثل BTC" autocomplete="off" autocapitalize="characters">
 <select id="sort"><option value="volume">الأكثر تداولاً</option><option value="up">الأكثر ارتفاعاً</option><option value="down">الأكثر هبوطاً</option><option value="name">حسب الاسم</option></select></div>
-<main id="list"></main>
+<main id="list"></main></section>
+<nav><button data-go="home" class="on">الرئيسية</button><button data-go="coins">العملات</button><button data-go="trades">الصفقات</button><button data-go="log">السجل</button></nav>
 
 <script>
 const URL_='https://zgidymuiongdrjzpzdfr.supabase.co', PUB='sb_publishable_lZkH4V61jAZgQQIsJf0yZA__8muL5CX';
@@ -57,7 +79,7 @@ const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 let session=read('anaqa-testnet'), logs=read('anaqa-testnet-log')||[], running=!!read('anaqa-testnet-on'), busy=false, lock=null;
 function note(t){logs.unshift(new Date().toLocaleString('en-GB')+' — '+t);logs=logs.slice(0,50);write('anaqa-testnet-log',logs);draw()}
 function draw(){
-  $('login').hidden=!!session;$('app').hidden=!session;$('run').textContent=running?'إيقاف مؤقت':'تشغيل المحرك';
+  $('login').hidden=!!session;$('app').hidden=!session;$('run').textContent=running?'⏸ إيقاف مؤقت':'▶ تشغيل المحرك';$('run').className=running?'on':'';$('engine').textContent=running?'🟢 المحرك يعمل':'⚪ المحرك متوقف';
   $('log').textContent='';for(const t of logs){const d=document.createElement('div');d.className='log';d.textContent=t;$('log').append(d)}
 }
 async function auth(type,body){
@@ -109,7 +131,9 @@ async function signal(symbol){
 }
 async function status(){
   const s=await server({action:'status'});
-  $('info').textContent='رصيد USDT التجريبي: '+s.usdt.toFixed(2)+' | ربح 24 ساعة: '+s.pnl.toFixed(2)+(s.halted?' | ⛔ توقف الشراء: بلغ أقصى تراجع 8%':'');
+  const held=s.positions.reduce((a,p)=>a+p.qty*p.price,0);
+  $('pnl').textContent=(s.pnl>0?'+':'')+s.pnl.toFixed(2);$('pnl').className=s.pnl>0?'g':s.pnl<0?'r':'';
+  $('usdt').textContent=s.usdt.toFixed(2);$('held').textContent=held.toFixed(2);$('count').textContent=s.positions.length+(s.halted?' ⛔ الشراء متوقف':'');
   $('pos').textContent='';
   for(const p of s.positions){const d=document.createElement('div');d.className='log';
     d.textContent=p.symbol+' | الكمية '+(+p.qty.toPrecision(6))+' | شراء '+(+p.entry.toPrecision(6))+' | الآن '+(+p.price.toPrecision(6))+' | '+(p.entry?((p.price/p.entry-1)*100).toFixed(2):'0')+'%';$('pos').append(d)}
@@ -152,6 +176,42 @@ $('panic').onclick=async()=>{
 };
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){awake();tick()}});
 draw();awake();tick();setInterval(tick,60000);
+// ── الرسم البياني والإشارة ──
+let tf='1h';
+for(const s of SYMBOLS)$('sym').add(new Option(s.slice(0,-4)+' / USDT',s));
+for(const t of ['1m','5m','15m','1h','4h','1d']){const b=document.createElement('button');b.textContent=t;b.className=t===tf?'on':'';b.onclick=()=>{tf=t;for(const x of $('tf').children)x.className=x===b?'on':'';chart()};$('tf').append(b)}
+function line(a,b){const d=document.createElement('div');d.className='line';const x=document.createElement('span'),y=document.createElement('b');x.textContent=a;y.textContent=b;d.append(x,y);return d}
+function paint(k){
+  const cv=$('chart'),W=cv.clientWidth,H=cv.clientHeight,d=devicePixelRatio||1;if(!W)return;
+  cv.width=W*d;cv.height=H*d;const g=cv.getContext('2d');g.scale(d,d);
+  const c=k.map(x=>+x[4]),view=k.slice(-50),start=k.length-view.length;
+  const hi=Math.max(...view.map(x=>+x[2])),lo=Math.min(...view.map(x=>+x[3])),step=(W-58)/view.length;
+  const y=v=>8+(H-16)*(hi-v)/(hi-lo||1);
+  view.forEach((x,i)=>{const o=+x[1],cl=+x[4],m=i*step+step/2;g.strokeStyle=g.fillStyle=cl>=o?'#2ee59d':'#ff5c6c';
+    g.beginPath();g.moveTo(m,y(+x[2]));g.lineTo(m,y(+x[3]));g.stroke();g.fillRect(m-step*.35,y(Math.max(o,cl)),step*.7,Math.max(1,Math.abs(y(o)-y(cl))))});
+  g.save();g.beginPath();g.rect(0,0,W-58,H);g.clip();
+  for(const [n,col] of [[7,'#2fb8ff'],[25,'#ff9f1c'],[99,'#a66bff']]){g.strokeStyle=col;g.beginPath();let on=false;
+    view.forEach((_,i)=>{const j=start+i;if(j<n-1)return;const v=c.slice(j-n+1,j+1).reduce((a,b)=>a+b,0)/n,m=i*step+step/2;on?g.lineTo(m,y(v)):g.moveTo(m,y(v));on=true});g.stroke()}
+  g.restore();g.fillStyle='#93a8a4';g.font='10px sans-serif';
+  for(const v of [hi,(hi+lo)/2,lo])g.fillText(fmt(v),W-55,y(v)+3);
+  g.fillStyle='#2ee59d';g.fillText('◀ '+fmt(c[c.length-1]),W-55,y(c[c.length-1])+3);
+}
+let seq=0;
+async function chart(){
+  if(document.hidden)return;const s=$('sym').value,n=++seq;
+  try{
+    const r=await fetch(DATA+'klines?symbol='+s+'&interval='+tf+'&limit=150',{cache:'no-store'});if(!r.ok)throw Error();
+    const k=await r.json(),sg=await signal(s);if(n!==seq)return;
+    paint(k);
+    $('signal').replaceChildren(line('الحالة',sg.enter?'🟢 شروط الشراء متحققة':sg.exit?'🔴 إشارة خروج':'⚪ لا فرصة حالياً'),line('قوة الاتجاه ADX',sg.adx.toFixed(0)));
+  }catch{if(n===seq)$('signal').textContent='تعذر جلب البيانات'}
+}
+$('sym').onchange=chart;
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{
+  for(const x of document.querySelectorAll('nav button'))x.classList.toggle('on',x===b);
+  for(const s of document.querySelectorAll('section'))s.hidden=s.dataset.tab!==b.dataset.go;
+  scrollTo(0,0);if(b.dataset.go==='home')chart();
+};
 // ── السوق ──
 const rows=new Map();
 let data=[], loading=false;
@@ -196,6 +256,7 @@ async function load(){
 $('q').oninput=drawMarket;$('sort').onchange=drawMarket;
 document.addEventListener('visibilitychange',load);
 load();setInterval(load,10000);
+chart();setInterval(chart,30000);
 </script>
 </body>
 </html>
