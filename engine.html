@@ -28,55 +28,60 @@ button.red{background:#a32d2d;color:#fff}
 <div class="card"><b>السجل</b><div id="log"></div></div>
 <script>
 const API='https://data-api.binance.vision/api/v3/';
-const FEE=.001, SLIP=.0005, HALF_SPREAD=.0005, MAX_SPREAD=.002, RISK=.005, DAY_LIMIT=.02;
-const SL=.012, TP=.025, MAX_OPEN=3, COOL=3600e3, MIN=60e3, KEY='anaqa-engine';
-const STABLE=['USDC','FDUSD','TUSD','USDP','DAI','BUSD','USD1','USDE','XUSD','RLUSD','EUR','EURI','AEUR','PAXG','XAUT'];
-const fresh=()=>({cash:100,pos:{},cool:{},log:[],running:false,day:'',dayStart:100,wins:0,losses:0,net:0});
+const FEE=.001, SLIP=.0005, HALF_SPREAD=.0005, MAX_SPREAD=.002, DAY_LIMIT=.02, MAX_DD=8;
+const SL=.02, TP=.025, SIZE=15, MAX_OPEN=3, COOL=3600e3, MIN=60e3, KEY='anaqa-engine-v2';
+const SYMBOLS=['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT'];
+const fresh=()=>({cash:100,pos:{},cool:{},log:[],running:false,day:'',dayStart:100,peak:100,fees:0,wins:0,losses:0,net:0});
 let S; try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch{S=fresh()}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
 const $=id=>document.getElementById(id);
 const note=(t,at=Date.now())=>{S.log.unshift(new Date(at).toLocaleString('en-GB')+' — '+t);S.log=S.log.slice(0,60)};
-let bids={}, busy=false, lock=null, allowed=null, allowedAt=0;
+let bids={}, busy=false, lock=null;
 
 async function get(path){
   const r=await fetch(API+path,{cache:'no-store',signal:AbortSignal.timeout(20000)});
   if(!r.ok)throw Error('تعذر الاتصال بـ Binance ('+r.status+')');
   return r.json();
 }
-// العملات ذات الرافعة: اسمها = عملة موجودة + لاحقة (مثل BTCUP)، فلا تُستبعد JUP
-function leveraged(base,bases){
-  return ['UP','DOWN','BULL','BEAR'].some(t=>base.endsWith(t)&&bases.has(base.slice(0,-t.length)));
-}
-async function universe(){
-  if(!allowed||Date.now()-allowedAt>6*3600e3){
-    const info=await get('exchangeInfo?permissions=SPOT');
-    const list=info.symbols.filter(s=>s.quoteAsset==='USDT'&&s.status==='TRADING');
-    const bases=new Set(list.map(s=>s.baseAsset));
-    allowed=new Set(list.filter(s=>!STABLE.includes(s.baseAsset)&&!leveraged(s.baseAsset,bases)).map(s=>s.symbol));
-    allowedAt=Date.now();
-  }
-  const t=await get('ticker/24hr?type=MINI');
-  return t.filter(x=>allowed.has(x.symbol)).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,20).map(x=>x.symbol);
-}
-function ema(v,n){let e=v.slice(0,n).reduce((a,b)=>a+b,0)/n;const k=2/(n+1);for(const x of v.slice(n))e=x*k+e*(1-k);return e}
+// مؤشرات استراتيجية EleganceStrategy على شموع 15 دقيقة
+function emaS(v,n){const out=Array(v.length).fill(NaN),k=2/(n+1);let e=v.slice(0,n).reduce((a,b)=>a+b,0)/n;out[n-1]=e;for(let i=n;i<v.length;i++)out[i]=e=v[i]*k+e*(1-k);return out}
 function rsi(v,n=14){
   let g=0,l=0;
   for(let i=1;i<v.length;i++){const d=v[i]-v[i-1],up=Math.max(d,0),down=Math.max(-d,0);
     if(i<=n){g+=up/n;l+=down/n}else{g=(g*(n-1)+up)/n;l=(l*(n-1)+down)/n}}
   return l===0?100:100-100/(1+g/l);
 }
-async function score(symbol){
-  const c=(await get('klines?symbol='+symbol+'&interval=5m&limit=80')).slice(0,-1).map(k=>+k[4]);
-  if(c.length<30)return 0;
-  const fast=ema(c,9),slow=ema(c,21),m=rsi(c),p=c[c.length-1];
-  return 40*(fast>slow)+20*(p>fast)+25*(m>=50&&m<=68)+15*(p>c[c.length-4]);
+function adx(h,l,c,n=14){
+  let tr=0,p=0,m=0,a=0,count=0;
+  for(let i=1;i<c.length;i++){
+    const up=h[i]-h[i-1],dn=l[i-1]-l[i],t=Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1]));
+    const P=up>dn&&up>0?up:0,M=dn>up&&dn>0?dn:0;
+    if(i<=n){tr+=t;p+=P;m+=M;if(i<n)continue}else{tr+=t-tr/n;p+=P-p/n;m+=M-m/n}
+    const dx=p+m?100*Math.abs(p-m)/(p+m):0;
+    if(++count<=n)a+=dx/n;else a=(a*(n-1)+dx)/n;
+  }
+  return a;
+}
+function analyze(k){
+  const h=k.map(x=>+x[2]),l=k.map(x=>+x[3]),c=k.map(x=>+x[4]),v=k.map(x=>+x[5]),i=c.length-1;
+  const fast=emaS(c,20)[i],slow=emaS(c,50)[i],trend=emaS(c,200)[i];
+  const e12=emaS(c,12),e26=emaS(c,26),macd=c.map((_,j)=>e12[j]-e26[j]).slice(25),sig=emaS(macd,9);
+  const M=macd[macd.length-1],S=sig[sig.length-1],R=rsi(c),A=adx(h,l,c),vm=v.slice(-20).reduce((a,b)=>a+b,0)/20;
+  const exits=(R>75)+(fast<slow)+(M<S);
+  return {enter:fast>slow&&c[i]>trend&&R>=40&&R<=65&&M>S&&A>20&&v[i]>vm&&v[i]>0,exit:exits>=2,adx:A};
+}
+async function signal(symbol){
+  const r=await fetch(API+'klines?symbol='+symbol+'&interval=15m&limit=500',{cache:'no-store'});
+  if(!r.ok)throw Error('تعذر جلب الأسعار');
+  const k=(await r.json()).slice(0,-1);
+  return k.length<200?{enter:false,exit:false,adx:0}:analyze(k);
 }
 const value=()=>S.cash+Object.entries(S.pos).reduce((s,[p,x])=>s+x.qty*(bids[p]||x.entry),0);
 
 function sell(p,price,why,at=Date.now()){
   const x=S.pos[p]; if(!x)return;
   const got=x.qty*price*(1-SLIP)*(1-FEE), pnl=got-x.cost;
-  S.cash+=got; S.net+=pnl; pnl>0?S.wins++:S.losses++;
+  S.cash+=got; S.net+=pnl; S.fees+=x.qty*price*(1-SLIP)*FEE; pnl>0?S.wins++:S.losses++;
   delete S.pos[p]; S.cool[p]=at+COOL;
   note('بيع '+p+' ('+why+') '+pnl.toFixed(2)+' USDT',at);
 }
@@ -99,41 +104,51 @@ async function manage(p){
   const x=S.pos[p]; if(!x)return;
   const b=await get('ticker/bookTicker?symbol='+p); bids[p]=+b.bidPrice;
   if(!S.pos[p]||!(bids[p]>0))return;
-  if(bids[p]<=x.stop)sell(p,bids[p],'وقف الخسارة');
-  else if(bids[p]>=x.target)sell(p,bids[p],'جني الربح');
+  if(bids[p]<=x.stop)return sell(p,bids[p],'وقف الخسارة');
+  if(bids[p]>=x.target)return sell(p,bids[p],'جني الربح');
+  // أهداف تقل مع الزمن ثم وقف متحرك، والصفحة مفتوحة فقط
+  const age=(Date.now()-x.opened)/MIN, net=bids[p]/x.entry-1-2*FEE;
+  if(net>=(age>=240?0:age>=120?.008:age>=60?.015:.025))return sell(p,bids[p],'هدف الربح الزمني');
+  if(bids[p]>=x.entry*1.02)x.stop=Math.max(x.stop,bids[p]*.99);
 }
-function buy(p,ask,bid,sc){
-  const eq=value(), size=Math.min(eq*RISK/(SL+2*FEE+2*SLIP), eq*.2, S.cash/(1+FEE));
-  if(size<10)return;
+function buy(p,ask,bid,strength){
+  const size=Math.min(SIZE,S.cash/(1+FEE));
+  if(size<5)return;
   const entry=ask*(1+SLIP);
-  S.cash-=size*(1+FEE); bids[p]=bid;
-  S.pos[p]={entry,qty:size/entry,cost:size*(1+FEE),stop:entry*(1-SL),target:entry*(1+TP),checked:Math.ceil(Date.now()/MIN)*MIN};
-  note('شراء '+p+' بمبلغ '+size.toFixed(2)+' USDT (تقييم '+sc+')');
+  S.cash-=size*(1+FEE); S.fees+=size*FEE; bids[p]=bid;
+  S.pos[p]={entry,qty:size/entry,cost:size*(1+FEE),stop:entry*(1-SL),target:entry*(1+TP),opened:Date.now(),checked:Math.ceil(Date.now()/MIN)*MIN};
+  note('شراء '+p+' بمبلغ '+size.toFixed(2)+' USDT (ADX '+strength.toFixed(0)+')');
 }
 async function tick(){
   if(busy||!S.running)return; busy=true;
   try{
     for(const p of Object.keys(S.pos))await manage(p);
+    const sig={};for(const p of SYMBOLS)sig[p]=await signal(p);
+    for(const p of Object.keys(S.pos)){
+      if(!S.running||!sig[p]?.exit)continue;
+      const b=await get('ticker/bookTicker?symbol='+p);
+      if(+b.bidPrice>0){bids[p]=+b.bidPrice;sell(p,bids[p],'انعكاس الاتجاه')}
+    }
     const today=new Date().toISOString().slice(0,10);
     if(S.day!==today){S.day=today;S.dayStart=value()}
-    if(value()<=S.dayStart*(1-DAY_LIMIT)){$('state').textContent='بلغت حد الخسارة اليومي: لا شراء حتى الغد';save();return}
-    for(const p of await universe()){
+    S.peak=Math.max(S.peak,value());
+    let stop='';
+    if(S.peak-value()>=MAX_DD)stop='بلغ أقصى تراجع 8%: توقف الشراء';
+    else if(value()<=S.dayStart*(1-DAY_LIMIT))stop='بلغ حد الخسارة اليومي: لا شراء حتى الغد';
+    if(!stop)for(const p of SYMBOLS.filter(p=>sig[p].enter).sort((a,b)=>sig[b].adx-sig[a].adx)){
       if(!S.running||Object.keys(S.pos).length>=MAX_OPEN)break;
       if(S.pos[p]||Date.now()<(S.cool[p]||0))continue;
-      // لا يفتح صفقة قد تتجاوز خسارتها حد اليوم
-      if(Math.max(0,S.dayStart-value())/S.dayStart+(Object.keys(S.pos).length+1)*RISK>DAY_LIMIT)break;
-      const sc=await score(p); if(sc<80)continue;
       const b=await get('ticker/bookTicker?symbol='+p), ask=+b.askPrice, bid=+b.bidPrice;
-      if(S.running&&ask>0&&bid>0&&(ask-bid)/ask<=MAX_SPREAD)buy(p,ask,bid,sc);
+      if(S.running&&ask>0&&bid>0&&(ask-bid)/ask<=MAX_SPREAD)buy(p,ask,bid,sig[p].adx);
     }
-    $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB');
+    $('state').textContent=stop||'آخر فحص: '+new Date().toLocaleTimeString('en-GB');
   }catch(e){$('state').textContent=(e instanceof TypeError?'لا يوجد اتصال بالإنترنت':e.message)+' — يعيد المحاولة'}
   finally{busy=false;save();draw()}
 }
 function row(box,a,b=''){const r=document.createElement('div');r.className='row';for(const t of [a,b]){const s=document.createElement('span');s.textContent=t;r.append(s)}r.lastChild.dir='ltr';$(box).append(r)}
 function draw(){
   $('equity').textContent=value().toFixed(2)+' USDT';
-  $('stats').textContent='المحقق '+S.net.toFixed(2)+' — رابحة '+S.wins+' — خاسرة '+S.losses;
+  $('stats').textContent='المحقق بعد العمولات '+S.net.toFixed(2)+' — العمولات '+S.fees.toFixed(2)+' — رابحة '+S.wins+' — خاسرة '+S.losses;
   $('run').textContent=S.running?'إيقاف مؤقت':'تشغيل المحرك';
   $('open').textContent='';$('log').textContent='';
   for(const [p,x] of Object.entries(S.pos))row('open',p,bids[p]?((bids[p]/x.entry-1)*100).toFixed(2)+'%':'…');
