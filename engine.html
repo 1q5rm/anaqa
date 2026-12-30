@@ -47,6 +47,7 @@ nav button{background:none;font-size:13px;padding:10px 0;color:#93a8a4}nav butto
 <div id="app" hidden>
 <div class="card"><b id="engine"></b><br><small id="state" aria-live="polite"></small><br><small>يعمل والصفحة مفتوحة، ووقف الخسارة يبقى داخل Binance.</small></div>
 <div class="ctl"><button id="run"></button><button id="panic">إيقاف وبيع الكل</button></div>
+<button id="risk" style="width:100%;margin-top:8px"></button>
 </div>
 <section data-tab="home">
 <div class="card"><b>فحص السوق</b><div id="scan">يظهر بعد أول فحص والمحرك يعمل</div></div>
@@ -77,9 +78,10 @@ const SYMBOLS='BTC ETH BNB SOL XRP ADA DOGE TRX AVAX LINK DOT LTC BCH NEAR UNI A
 const $=id=>document.getElementById(id);
 const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let session=read('anaqa-testnet'), logs=read('anaqa-testnet-log')||[], running=!!read('anaqa-testnet-on'), busy=false, lock=null;
+let session=read('anaqa-testnet'), logs=read('anaqa-testnet-log')||[], running=!!read('anaqa-testnet-on'), busy=false, lock=null, risky=!!read('anaqa-testnet-risk');
 function note(t){logs.unshift(new Date().toLocaleString('en-GB')+' — '+t);logs=logs.slice(0,50);write('anaqa-testnet-log',logs);draw()}
 function draw(){
+  $('risk').textContent=risky?'⚠️ وضع المخاطرة: مفعّل':'وضع المخاطرة: مطفأ';$('risk').style.background=risky?'#9d1f2b':'';
   $('login').hidden=!!session;$('app').hidden=!session;$('run').textContent=running?'⏸ إيقاف مؤقت':'▶ تشغيل المحرك';$('run').className=running?'on':'';$('engine').textContent=running?'🟢 المحرك يعمل':'⚪ المحرك متوقف';
   $('log').textContent='';for(const t of logs){const d=document.createElement('div');d.className='log';d.textContent=t;$('log').append(d)}
 }
@@ -161,10 +163,13 @@ async function tick(){
       }
       s=await status();
       // الأقوى اتجاهاً أولاً
-      const best=SYMBOLS.filter(p=>sig[p].enter&&!s.open.includes(p)).sort((a,b)=>sig[b].adx-sig[a].adx);
+      // وضع المخاطرة يشتري دون تحقق كل الشروط، ويستثني إشارة الخروج والبيانات القديمة حتى لا يباع فوراً
+      const ok=p=>sig[p].enter||(risky&&sig[p].miss&&!sig[p].exit&&!sig[p].miss.includes('بيانات حديثة'));
+      const best=SYMBOLS.filter(p=>ok(p)&&!s.open.includes(p)).sort((a,b)=>sig[b].enter-sig[a].enter||sig[a].miss.length-sig[b].miss.length||sig[b].adx-sig[a].adx);
       for(const p of best){
         if(!running||s.open.length>=5)break;
-        let r;try{r=await server({action:'buy',symbol:p,reason:'اتجاه وزخم، ADX '+sig[p].adx.toFixed(0)})}catch(e){note('تعذر شراء '+p+': '+e.message);continue}
+        let r;try{r=await server({action:'buy',symbol:p,reason:(sig[p].enter?'اتجاه وزخم':'وضع المخاطرة')+'، ADX '+sig[p].adx.toFixed(0)})}catch(e){note('تعذر شراء '+p+': '+e.message);continue}
+        if(r.skipped==='حد الخسارة اليومي'||r.skipped==='بلغ أقصى تراجع'){$('scan').prepend('⛔ توقف الشراء: '+r.skipped);break}
         if(r.bought){note('شراء '+p+' بسعر '+r.price.toPrecision(6)+' مع وقف خسارة وهدف');s=await status()}
       }
     }
@@ -181,6 +186,10 @@ async function awake(){try{if(running&&document.visibilityState==='visible')lock
 function setRunning(v){running=v;write('anaqa-testnet-on',v);draw();awake()}
 $('login').onsubmit=async e=>{e.preventDefault();try{await auth('password',{email:$('em').value.trim(),password:$('pw').value});draw();tick()}catch(err){note(err.message)}};
 $('run').onclick=()=>{setRunning(!running);note(running?'بدأ المحرك':'أُوقف المحرك، وأوامر الحماية باقية في Binance');tick()};
+$('risk').onclick=()=>{
+  if(!risky&&!confirm('وضع المخاطرة يشتري حتى لو لم تتحقق شروط الاستراتيجية، والخسارة أرجح. هل تفعّله؟'))return;
+  risky=!risky;write('anaqa-testnet-risk',risky);note(risky?'فُعّل وضع المخاطرة':'أُطفئ وضع المخاطرة');tick();
+};
 $('panic').onclick=async()=>{
   if(!confirm('إيقاف المحرك وبيع كل الصفقات التجريبية؟'))return;
   setRunning(false);
