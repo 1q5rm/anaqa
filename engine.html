@@ -127,7 +127,11 @@ async function signal(symbol){
   const r=await fetch(DATA+'klines?symbol='+symbol+'&interval=15m&limit=500',{cache:'no-store'});
   if(!r.ok)throw Error('تعذر جلب الأسعار');
   const k=(await r.json()).slice(0,-1);
-  return k.length<200?{enter:false,exit:false,adx:0}:analyze(k);
+  if(k.length<200)return {enter:false,exit:false,adx:0};
+  const a=analyze(k);
+  // لا شراء على بيانات قديمة: آخر شمعة مغلقة يجب ألا يتجاوز عمرها 20 دقيقة
+  if(Date.now()-k[k.length-1][6]>20*60e3)a.enter=false;
+  return a;
 }
 async function status(){
   const s=await server({action:'status'});
