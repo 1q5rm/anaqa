@@ -47,9 +47,9 @@ nav button{background:none;font-size:13px;padding:10px 0;color:#93a8a4}nav butto
 <div id="app" hidden>
 <div class="card"><b id="engine"></b><br><small id="state" aria-live="polite"></small><br><small>يعمل والصفحة مفتوحة، ووقف الخسارة يبقى داخل Binance.</small></div>
 <div class="ctl"><button id="run"></button><button id="panic">إيقاف وبيع الكل</button></div>
-<button id="risk" style="width:100%;margin-top:8px"></button>
 </div>
 <section data-tab="home">
+<div class="card"><b style="color:#19c964">ELEGANCE AI CORE</b><div id="core"><small>تظهر الإدارة بعد تسجيل الدخول</small></div></div>
 <div class="card"><b>فحص السوق</b><div id="scan">يظهر بعد أول فحص والمحرك يعمل</div></div>
 <div class="tiles">
 <div class="card"><small>ربح/خسارة 24 ساعة (USDT)</small><b id="pnl">—</b></div>
@@ -78,10 +78,10 @@ const SYMBOLS='BTC ETH BNB SOL XRP ADA DOGE TRX AVAX LINK DOT LTC BCH NEAR UNI A
 const $=id=>document.getElementById(id);
 const read=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
 const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let session=read('anaqa-testnet'), logs=read('anaqa-testnet-log')||[], running=!!read('anaqa-testnet-on'), busy=false, lock=null, risky=!!read('anaqa-testnet-risk');
+let session=read('anaqa-testnet'), logs=read('anaqa-testnet-log')||[], running=!!read('anaqa-testnet-on'), busy=false, lock=null;
+try{localStorage.removeItem('anaqa-testnet-risk')}catch{}
 function note(t){logs.unshift(new Date().toLocaleString('en-GB')+' — '+t);logs=logs.slice(0,50);write('anaqa-testnet-log',logs);draw()}
 function draw(){
-  $('risk').textContent=risky?'⚠️ وضع المخاطرة: مفعّل':'وضع المخاطرة: مطفأ';$('risk').style.background=risky?'#9d1f2b':'';
   $('login').hidden=!!session;$('app').hidden=!session;$('run').textContent=running?'⏸ إيقاف مؤقت':'▶ تشغيل المحرك';$('run').className=running?'on':'';$('engine').textContent=running?'🟢 المحرك يعمل':'⚪ المحرك متوقف';
   $('log').textContent='';for(const t of logs){const d=document.createElement('div');d.className='log';d.textContent=t;$('log').append(d)}
 }
@@ -124,7 +124,13 @@ function analyze(k){
   const M=macd[macd.length-1],S=sig[sig.length-1],R=rsi(c),A=adx(h,l,c),vm=v.slice(-20).reduce((a,b)=>a+b,0)/20;
   const exits=(R>75)+(fast<slow)+(M<S);
   const miss=[[fast>slow&&c[i]>trend,'الاتجاه صاعد'],[R>=40&&R<=65,'RSI بين 40 و65'],[M>S,'الزخم MACD'],[A>20,'قوة الاتجاه ADX'],[v[i]>vm&&v[i]>0,'حجم التداول']].filter(x=>!x[0]).map(x=>x[1]);
-  return {enter:!miss.length,exit:exits>=2,adx:A,miss};
+  // التذبذب (ATR) والحجم والاختراق
+  let tr=0;for(let j=i-13;j<=i;j++)tr+=Math.max(h[j]-l[j],Math.abs(h[j]-c[j-1]),Math.abs(l[j]-c[j-1]));
+  const atr=tr/14/c[i],ratio=vm?v[i]/vm:0,up=fast>slow&&c[i]>trend;
+  // صيّاد الفرص: اختراق أعلى 20 شمعة بحجم مضاعف داخل اتجاه صاعد
+  const hunt=up&&M>S&&R<=72&&ratio>=2&&atr>=.004&&c[i]>Math.max(...h.slice(i-20,i));
+  const score=Math.round((up?25:0)+(M>S?15:0)+Math.min(A,40)/2+Math.min(ratio,3)/3*20+(R>=40&&R<=65?10:R>65&&R<=72?5:0)+(atr>=.004&&atr<=.03?10:0));
+  return {enter:!miss.length,exit:exits>=2,adx:A,miss,atr,ratio,hunt,score};
 }
 // الإشارة من أسعار السوق الحقيقية، والتنفيذ في Testnet
 async function signal(symbol){
@@ -134,8 +140,44 @@ async function signal(symbol){
   if(k.length<200)return {enter:false,exit:false,adx:0};
   const a=analyze(k);
   // لا شراء على بيانات قديمة: آخر شمعة مغلقة يجب ألا يتجاوز عمرها 20 دقيقة
-  if(Date.now()-k[k.length-1][6]>20*60e3){a.enter=false;a.miss.push('بيانات حديثة')}
+  if(Date.now()-k[k.length-1][6]>20*60e3){a.enter=a.hunt=false;a.miss.push('بيانات حديثة')}
   return a;
+}
+// سيولة 24 ساعة وفرق السعر ودفتر الطلبات، من السوق الحقيقي
+const MIN_VOLUME=5e6, MAX_SPREAD=.001, MIN_BOOK=-.2, MIN_SCORE=60;
+async function intel(sig){
+  const r=await fetch(DATA+'ticker/24hr?symbols='+encodeURIComponent(JSON.stringify(SYMBOLS)),{cache:'no-store'});
+  if(!r.ok)throw Error('تعذر جلب بيانات السوق');
+  const tick=Object.fromEntries((await r.json()).map(t=>[t.symbol,t]));
+  await Promise.all(SYMBOLS.map(async p=>{
+    const x=sig[p],t=tick[p];if(!x.miss)return;
+    x.why=[];
+    if(!(x.enter||x.hunt)||x.exit)return;
+    const bid=+t?.bidPrice,ask=+t?.askPrice;
+    if(!(+t?.quoteVolume>=MIN_VOLUME))x.why.push('سيولة ضعيفة');
+    if(!(bid>0&&(ask-bid)/ask<=MAX_SPREAD))x.why.push('فرق سعر واسع');
+    try{
+      const d=await (await fetch(DATA+'depth?symbol='+p+'&limit=50',{cache:'no-store'})).json();
+      const sum=side=>side.reduce((n,[price,q])=>n+price*q,0),B=sum(d.bids),A=sum(d.asks);
+      x.book=(B-A)/(B+A);x.score+=Math.round(x.book*10);
+      if(!(x.book>=MIN_BOOK))x.why.push('البائعون أقوى في دفتر الطلبات');
+    }catch{x.why.push('تعذر دفتر الطلبات')}
+    if(x.score<MIN_SCORE)x.why.push('تقييم منخفض');
+    x.ok=!x.why.length;
+  }));
+}
+function core(s){
+  const k=s.risk;if(!k)return;
+  const invested=s.positions.reduce((a,p)=>a+p.qty*p.price,0);
+  $('core').replaceChildren(
+    line('السوق العام (BTC)',k.marketOk?'🟢 صاعد: الشراء مسموح':'🔴 هابط: الشراء متوقف'),
+    line('خسارة اليوم / الحد',k.dayLoss.toFixed(2)+' / '+k.dayLimit+' USDT'),
+    line('التراجع عن القمة / الحد',k.drawdown.toFixed(2)+' / '+k.maxDrawdown+' USDT'),
+    line('خسائر متتالية',k.streak+(k.paused?' ⛔ استراحة':'')),
+    line('المحفظة',s.open.length+' من '+k.maxOpen+' · مستثمر '+invested.toFixed(2)+' من '+k.capital),
+    line('حجم الصفقة',k.size+' USDT'),
+    line('عمليات البيع الرابحة',s.stats.sales?s.stats.wins+' من '+s.stats.sales:'لا يوجد بعد'),
+    line('صافي المحقق (آخر 500 صفقة لكل عملة)',s.stats.total.toFixed(2)+' USDT'));
 }
 async function status(){
   const s=await server({action:'status'});
@@ -146,6 +188,7 @@ async function status(){
   for(const p of s.positions){const d=document.createElement('div');d.className='log';
     d.textContent=p.symbol+' | الكمية '+(+p.qty.toPrecision(6))+' | شراء '+(+p.entry.toPrecision(6))+' | الآن '+(+p.price.toPrecision(6))+' | '+(p.entry?((p.price/p.entry-1)*100).toFixed(2):'0')+'%';$('pos').append(d)}
   if(!s.positions.length)$('pos').textContent='لا توجد';
+  core(s);
   return s;
 }
 async function tick(){
@@ -156,21 +199,21 @@ async function tick(){
       for(const e of (await server({action:'manage'})).events)note(e);
       s=await status();
       const sig={};await Promise.all(SYMBOLS.map(async p=>{sig[p]=await signal(p).catch(()=>({enter:false,exit:false,adx:0}))}));
+      await intel(sig);
       scan(sig);
       for(const p of s.open){
         if(!running||!sig[p]?.exit)continue;
         if((await server({action:'sell',symbol:p,reason:'انعكاس الاتجاه'})).sold)note('بيع '+p+' (انعكاس الاتجاه)');
       }
       s=await status();
-      // الأقوى اتجاهاً أولاً
-      // وضع المخاطرة يشتري دون تحقق كل الشروط، ويستثني إشارة الخروج والبيانات القديمة حتى لا يباع فوراً
-      const ok=p=>sig[p].enter||(risky&&sig[p].miss&&!sig[p].exit&&!sig[p].miss.includes('بيانات حديثة'));
-      const best=SYMBOLS.filter(p=>ok(p)&&!s.open.includes(p)).sort((a,b)=>sig[b].enter-sig[a].enter||sig[a].miss.length-sig[b].miss.length||sig[b].adx-sig[a].adx);
+      // الأعلى تقييماً أولاً، وشراءان كحد أقصى في كل دورة
+      const best=SYMBOLS.filter(p=>sig[p].ok&&!s.open.includes(p)).sort((a,b)=>sig[b].score-sig[a].score);
+      let got=0;
       for(const p of best){
-        if(!running||s.open.length>=5)break;
-        let r;try{r=await server({action:'buy',symbol:p,reason:(sig[p].enter?'اتجاه وزخم':'وضع المخاطرة')+'، ADX '+sig[p].adx.toFixed(0)})}catch(e){note('تعذر شراء '+p+': '+e.message);continue}
-        if(r.skipped==='حد الخسارة اليومي'||r.skipped==='بلغ أقصى تراجع'){$('scan').prepend('⛔ توقف الشراء: '+r.skipped);break}
-        if(r.bought){note('شراء '+p+' بسعر '+r.price.toPrecision(6)+' مع وقف خسارة وهدف');s=await status()}
+        if(!running||got>=2||s.open.length>=5)break;
+        let r;try{r=await server({action:'buy',symbol:p,reason:(sig[p].enter?'اتجاه وزخم':'فرصة اختراق')+'، تقييم '+sig[p].score})}catch(e){note('تعذر شراء '+p+': '+e.message);continue}
+        if(['حد الخسارة اليومي','بلغ أقصى تراجع','ثلاث خسائر متتالية، استراحة 4 ساعات','اتجاه BTC هابط'].includes(r.skipped)){$('state').textContent='';$('scan').prepend('⛔ توقف الشراء: '+r.skipped);break}
+        if(r.bought){got++;note('شراء '+p+' بسعر '+r.price.toPrecision(6)+' ('+(sig[p].enter?'اتجاه':'اختراق')+'، تقييم '+sig[p].score+')');s=await status()}
       }
     }
     $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB');
@@ -179,17 +222,19 @@ async function tick(){
 }
 // ملخص آخر فحص: المؤهلة، وأقرب العملات للشراء وما ينقصها
 function scan(sig){
-  const got=SYMBOLS.filter(p=>sig[p].miss),ready=got.filter(p=>sig[p].enter),near=got.filter(p=>!sig[p].enter).sort((a,b)=>sig[a].miss.length-sig[b].miss.length).slice(0,5);
-  $('scan').replaceChildren(...[['فُحصت '+got.length+' من '+SYMBOLS.length+' · المؤهلة للشراء: '+ready.length],...ready.map(p=>[p.slice(0,-4)+': كل الشروط متحققة']),...near.map(p=>[p.slice(0,-4)+' ينقصها: '+sig[p].miss.join('، ')])].map(t=>{const d=document.createElement('div');d.className='log';d.textContent=t;return d}));
+  const got=SYMBOLS.filter(p=>sig[p].miss),ready=got.filter(p=>sig[p].ok),hunts=got.filter(p=>sig[p].hunt);
+  const top=got.filter(p=>!sig[p].ok).sort((a,b)=>sig[b].score-sig[a].score).slice(0,5),n=p=>p.slice(0,-4);
+  $('scan').replaceChildren(...[
+    'فُحصت '+got.length+' من '+SYMBOLS.length+' · المؤهلة للشراء: '+ready.length,
+    '⚡ صيّاد الفرص: '+(hunts.map(n).join('، ')||'لا اختراقات الآن'),
+    ...ready.slice().sort((a,b)=>sig[b].score-sig[a].score).slice(0,5).map(p=>'✅ '+n(p)+' · تقييم '+sig[p].score),
+    ...top.map(p=>n(p)+' · '+sig[p].score+' · '+(sig[p].why?.length?sig[p].why.join('، '):sig[p].miss.length?'ينقصها: '+sig[p].miss.join('، '):'إشارة خروج'))
+  ].map(t=>{const d=document.createElement('div');d.className='log';d.textContent=t;return d}));
 }
 async function awake(){try{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock.request('screen');else if(!running&&lock){await lock.release();lock=null}}catch{}}
 function setRunning(v){running=v;write('anaqa-testnet-on',v);draw();awake()}
 $('login').onsubmit=async e=>{e.preventDefault();try{await auth('password',{email:$('em').value.trim(),password:$('pw').value});draw();tick()}catch(err){note(err.message)}};
 $('run').onclick=()=>{setRunning(!running);note(running?'بدأ المحرك':'أُوقف المحرك، وأوامر الحماية باقية في Binance');tick()};
-$('risk').onclick=()=>{
-  if(!risky&&!confirm('وضع المخاطرة يشتري حتى لو لم تتحقق شروط الاستراتيجية، والخسارة أرجح. هل تفعّله؟'))return;
-  risky=!risky;write('anaqa-testnet-risk',risky);note(risky?'فُعّل وضع المخاطرة':'أُطفئ وضع المخاطرة');tick();
-};
 $('panic').onclick=async()=>{
   if(!confirm('إيقاف المحرك وبيع كل الصفقات التجريبية؟'))return;
   setRunning(false);
