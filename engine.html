@@ -49,6 +49,7 @@ nav button{background:none;font-size:13px;padding:10px 0;color:#93a8a4}nav butto
 <div class="ctl"><button id="run"></button><button id="panic">إيقاف وبيع الكل</button></div>
 </div>
 <section data-tab="home">
+<div class="card"><b>فحص السوق</b><div id="scan">يظهر بعد أول فحص والمحرك يعمل</div></div>
 <div class="tiles">
 <div class="card"><small>ربح/خسارة 24 ساعة (USDT)</small><b id="pnl">—</b></div>
 <div class="card"><small>رصيد USDT المتاح</small><b id="usdt">—</b></div>
@@ -120,7 +121,8 @@ function analyze(k){
   const e12=emaS(c,12),e26=emaS(c,26),macd=c.map((_,j)=>e12[j]-e26[j]).slice(25),sig=emaS(macd,9);
   const M=macd[macd.length-1],S=sig[sig.length-1],R=rsi(c),A=adx(h,l,c),vm=v.slice(-20).reduce((a,b)=>a+b,0)/20;
   const exits=(R>75)+(fast<slow)+(M<S);
-  return {enter:fast>slow&&c[i]>trend&&R>=40&&R<=65&&M>S&&A>20&&v[i]>vm&&v[i]>0,exit:exits>=2,adx:A};
+  const miss=[[fast>slow&&c[i]>trend,'الاتجاه صاعد'],[R>=40&&R<=65,'RSI بين 40 و65'],[M>S,'الزخم MACD'],[A>20,'قوة الاتجاه ADX'],[v[i]>vm&&v[i]>0,'حجم التداول']].filter(x=>!x[0]).map(x=>x[1]);
+  return {enter:!miss.length,exit:exits>=2,adx:A,miss};
 }
 // الإشارة من أسعار السوق الحقيقية، والتنفيذ في Testnet
 async function signal(symbol){
@@ -130,7 +132,7 @@ async function signal(symbol){
   if(k.length<200)return {enter:false,exit:false,adx:0};
   const a=analyze(k);
   // لا شراء على بيانات قديمة: آخر شمعة مغلقة يجب ألا يتجاوز عمرها 20 دقيقة
-  if(Date.now()-k[k.length-1][6]>20*60e3)a.enter=false;
+  if(Date.now()-k[k.length-1][6]>20*60e3){a.enter=false;a.miss.push('بيانات حديثة')}
   return a;
 }
 async function status(){
@@ -152,6 +154,7 @@ async function tick(){
       for(const e of (await server({action:'manage'})).events)note(e);
       s=await status();
       const sig={};await Promise.all(SYMBOLS.map(async p=>{sig[p]=await signal(p).catch(()=>({enter:false,exit:false,adx:0}))}));
+      scan(sig);
       for(const p of s.open){
         if(!running||!sig[p]?.exit)continue;
         if((await server({action:'sell',symbol:p,reason:'انعكاس الاتجاه'})).sold)note('بيع '+p+' (انعكاس الاتجاه)');
@@ -168,6 +171,11 @@ async function tick(){
     $('state').textContent='آخر فحص: '+new Date().toLocaleTimeString('en-GB');
   }catch(e){$('state').textContent=e instanceof TypeError?'لا يوجد اتصال':e.message}
   finally{busy=false}
+}
+// ملخص آخر فحص: المؤهلة، وأقرب العملات للشراء وما ينقصها
+function scan(sig){
+  const got=SYMBOLS.filter(p=>sig[p].miss),ready=got.filter(p=>sig[p].enter),near=got.filter(p=>!sig[p].enter).sort((a,b)=>sig[a].miss.length-sig[b].miss.length).slice(0,5);
+  $('scan').replaceChildren(...[['فُحصت '+got.length+' من '+SYMBOLS.length+' · المؤهلة للشراء: '+ready.length],...ready.map(p=>[p.slice(0,-4)+': كل الشروط متحققة']),...near.map(p=>[p.slice(0,-4)+' ينقصها: '+sig[p].miss.join('، ')])].map(t=>{const d=document.createElement('div');d.className='log';d.textContent=t;return d}));
 }
 async function awake(){try{if(running&&document.visibilityState==='visible')lock=await navigator.wakeLock.request('screen');else if(!running&&lock){await lock.release();lock=null}}catch{}}
 function setRunning(v){running=v;write('anaqa-testnet-on',v);draw();awake()}
