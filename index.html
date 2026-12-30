@@ -335,9 +335,9 @@ async function savePic(id,file){
   await api('products?id=eq.'+id,{method:'PATCH',body:{image_path:name}});
 }
 // ---- تصوير دفتر المبيعات ----
-const camBtn='<button class="cam">📷 صوّر دفتر المبيعات</button>';
+const camBtn='<button class="cam">📷 دفتر المبيعات: صوّر أو اختر صورة</button>';
 const bindCam=()=>document.querySelectorAll('.cam').forEach(b=>b.onclick=()=>{
-  const f=document.createElement('input');f.type='file';f.accept='image/*';f.capture='environment';
+  const f=document.createElement('input');f.type='file';f.accept='image/*';
   f.onchange=()=>f.files[0]&&run(b,()=>readBook(f.files[0]));f.click()});
 async function readBook(file){
   if(!(await reachable()))throw Error('قراءة الدفتر تحتاج إلى الإنترنت');
