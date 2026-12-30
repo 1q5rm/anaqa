@@ -16,6 +16,8 @@ main{padding:12px;max-width:640px;margin:auto}
 .card{background:#fff;border-radius:14px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0001}
 h2{font-size:16px;margin:0 0 10px}
 input,select,button{font:inherit;font-size:16px;border-radius:10px;border:1px solid #cfc9be;padding:11px;width:100%;background:#fff;color:inherit;margin-bottom:8px}
+/* نص الحقول داكن دائماً، وإلا ظهر أبيض على أبيض في المعرض */
+input,select,textarea{color:#111}
 button{background:#14332b;color:#fff;border:0;font-weight:600}
 button.alt{background:#e8e3d9;color:#1d1b18}
 button.bad{background:#a32d22}
@@ -394,7 +396,7 @@ setInterval(clock,1000);
 const pages={
 async gal(m){
   const ps=await api('products?select=id,name,quantity,sale_price,image_path&deleted_at=is.null&order=name');
-  m.innerHTML=hero(GAL,1024,272,[['out',28,53,197,77],['back',370,18,284,80]])+`<div class="galpage">${me.role==='manager'?camBtn:''}<div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b>${me.role==='manager'?`<span>المبلغ الكلي</span><b>${money(ps.reduce((n,p)=>n+p.quantity*(Number(p.sale_price)||0),0))}</b>`:''}</div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):'<div class="noshot">أضف صورة</div>'}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}<p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
+  m.innerHTML=hero(GAL,1024,272,[['out',28,53,197,77],['back',370,18,284,80]])+`<div class="galpage"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b>${me.role==='manager'?`<span>المبلغ الكلي</span><b>${money(ps.reduce((n,p)=>n+p.quantity*(Number(p.sale_price)||0),0))}</b>`:''}</div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):'<div class="noshot">أضف صورة</div>'}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}<p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);
   bindCam();
   each('.galadd',async id=>{const p=ps.find(x=>x.id===id);
@@ -442,7 +444,7 @@ async home(m){
   const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
   <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±']].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small></div>`).join('')}</div>
-  ${camBtn}<div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
+  <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
   each('.go',async t=>{tab=t;await render()});
@@ -566,7 +568,7 @@ async sell(m){
 async stock(m){
   const [ps,costs]=await Promise.all([api('products?select=*&deleted_at=is.null&order=name'),api('product_costs?select=*')]);
   const cost=Object.fromEntries(costs.map(c=>[c.product_id,c.cost_price]));
-  m.innerHTML=`${me.role==='manager'?camBtn:''}<div class="card"><h2>منتج جديد</h2><input id="n" placeholder="اسم المنتج"><button id="addP">إضافة</button><small>الكمية والأسعار تُكتب في «الوارد»</small></div>
+  m.innerHTML=`<div class="card"><h2>منتج جديد</h2><input id="n" placeholder="اسم المنتج"><button id="addP">إضافة</button><small>الكمية والأسعار تُكتب في «الوارد»</small></div>
   <div class="card"><h2>المخزون (${ps.length})</h2>${ps.map(p=>`<div class="row">${pic(p)}<span class="info">${esc(p.name)} — ${p.quantity}<br><small>شراء ${money(cost[p.id])} · بيع ${money(p.sale_price)}</small></span><span><button class="alt edit" data-id="${p.id}">تعديل</button> <button class="bad delprod" data-id="${p.id}">حذف</button></span></div>`).join('')}</div><div id="ed"></div>`;
   bindCam();
   click('#addP',async()=>{
