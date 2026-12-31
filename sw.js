@@ -1,6 +1,6 @@
 // تشغيل التطبيق دون إنترنت
 const APP='anaqa-app-v1',IMG='anaqa-img-v1';
-self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(APP).then(c=>c.addAll(['./','index.html','icon.png'])))});
+self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(APP).then(c=>c.addAll(['./','index.html','worker.html','icon.png'])))});
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{
   const r=e.request;if(r.method!=='GET')return;
