@@ -285,7 +285,7 @@ async function render(){
     return;
   }
   try{
-    if(!me){me=(await api('profiles?select=role,full_name&id=eq.'+session.uid))[0];if(!me){say('هذا الحساب ليس له صلاحية',true);return logout()}if(me.role==='worker'){logout();location.replace('worker.html');return}}
+    if(!me){me=(await api('profiles?select=role,full_name&id=eq.'+session.uid))[0];if(!me){say('هذا الحساب ليس له صلاحية',true);return logout()}if(me.role!=='manager'){logout();say('هذا حساب العامل: لا يمكنه دخول نسخة المدير',true);return}}
     const mgr=me.role==='manager';
     const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['people'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['gal']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
     nav.hidden=mgr;$('#back').hidden=!mgr||tab==='home';document.body.style.paddingBottom=mgr?'20px':'';
