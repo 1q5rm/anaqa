@@ -92,7 +92,14 @@ const pid=()=>crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100
 const img=p=>p.image_path?`<img loading="lazy" alt="" src="${URL_}/storage/v1/object/public/product-images/${encodeURIComponent(p.image_path)}">`:'<div class="noshot">بلا صورة</div>';
 const today=()=>new Date().toISOString().slice(0,10); // توقيت نواكشوط = UTC
 // الكمية الظاهرة = آخر كمية من المدير ناقص ما لم يُرسل بعد
-const left=p=>p.quantity-mine().filter(x=>x.kind==='sale'&&x.data.product_id===p.id).reduce((n,x)=>n+(x.data.quantity||1),0);
+const items=d=>d.items||[d];
+const left=p=>p.quantity-mine().filter(x=>x.kind==='sale').flatMap(x=>items(x.data)).filter(i=>i.product_id===p.id).reduce((n,i)=>n+(i.quantity||1),0);
+// الفاتورة الحالية: تُحفظ في الهاتف حتى تُسجل
+const cart=()=>load('anaqaw_cart_'+uid(),[]);
+const setCart=c=>save('anaqaw_cart_'+uid(),c);
+const free=p=>left(p)-cart().filter(i=>i.product_id===p.id).reduce((n,i)=>n+i.quantity,0);
+const sumCart=c=>c.reduce((n,i)=>n+i.quantity*i.price,0);
+let method='cash';
 function status(){const n=session?mine().length:0;$('#net').textContent=(navigator.onLine?'':'دون إنترنت')+(n?' · بانتظار الإرسال: '+n:'')}
 async function refresh(){
   const me=(await api('profiles?select=full_name,role&id=eq.'+uid()))[0];
@@ -123,21 +130,37 @@ function add(kind,d,label){
   say('حُفظت في الهاتف');render();sync();
 }
 function sell(p){
-  if(left(p)<1)return say('لا توجد قطعة متوفرة',true);
-  document.body.insertAdjacentHTML('beforeend',`<div id="ask"><form class="card" id="f">${img(p)}<h2>${esc(p.name)}</h2><small>كم قطعة بعت؟ (المتوفر ${left(p)})</small><input id="qty" inputmode="numeric" value="1" autocomplete="off"><small>سعر القطعة الواحدة</small><input id="price" inputmode="decimal" placeholder="المبلغ الذي بعت به القطعة" autocomplete="off"><div class="big" id="total"></div><select id="method"><option value="cash">نقداً</option><option value="transfer">تحويل</option></select><button>تسجيل البيع</button><button type="button" class="alt" id="shut">إلغاء</button></form></div>`);
+  if(free(p)<1)return say('لا توجد قطعة متوفرة',true);
+  document.body.insertAdjacentHTML('beforeend',`<div id="ask"><form class="card" id="f">${img(p)}<h2>${esc(p.name)}</h2><small>كم قطعة؟ (المتوفر ${free(p)})</small><input id="qty" inputmode="numeric" value="1" autocomplete="off"><small>سعر القطعة الواحدة</small><input id="price" inputmode="decimal" placeholder="المبلغ الذي بعت به القطعة" autocomplete="off"><div class="big" id="total"></div><button>أضف إلى الفاتورة</button><button type="button" class="alt" id="shut">إلغاء</button></form></div>`);
   $('#shut').onclick=()=>$('#ask').remove();$('#price').focus();
   $('#f').oninput=()=>{try{$('#total').textContent='المجموع: '+money(num($('#qty').value)*num($('#price').value))}catch{$('#total').textContent=''}};
   $('#f').onsubmit=e=>{e.preventDefault();try{
     const price=num($('#price').value),quantity=num($('#qty').value);
     if(!Number.isInteger(quantity))throw Error('عدد القطع يجب أن يكون عدداً كاملاً');
-    if(quantity>left(p))throw Error('المتوفر '+left(p)+' فقط');
-    if(!confirm(`تسجيل بيع ${quantity} × ${p.name}، سعر القطعة ${money(price)}، المجموع ${money(quantity*price)}؟ لا يمكن تعديله أو حذفه بعدها.`))return;
-    const method=$('#method').value;$('#ask').remove();
-    add('sale',{product_id:p.id,quantity,price,method},`بيع ${quantity} × ${p.name} بسعر ${price} للقطعة`);
+    if(quantity>free(p))throw Error('المتوفر '+free(p)+' فقط');
+    setCart([...cart(),{product_id:p.id,name:p.name,quantity,price}]);
+    $('#ask').remove();render();say('أضيفت إلى الفاتورة: '+p.name);
   }catch(er){say(er.message,true)}};
 }
+function cartCard(){
+  const c=cart();if(!c.length)return '';
+  return `<div class="card"><h2>الفاتورة الحالية</h2>${c.map((i,n)=>`<div class="row"><span>${esc(i.name)}<br><small>${i.quantity} × ${money(i.price)}</small></span><span><b>${money(i.quantity*i.price)}</b> <button class="bad del" data-n="${n}" style="width:auto;margin:0;padding:4px 10px" aria-label="حذف">✕</button></span></div>`).join('')}
+  <small style="display:block;text-align:center;margin-top:8px">المطلوب من الزبون</small><div class="big">${money(sumCart(c))}</div>
+  <select id="method"><option value="cash">نقداً</option><option value="transfer"${method==='transfer'?' selected':''}>تحويل</option></select>
+  <button id="done">تسجيل البيع</button><button class="alt" id="clear">إلغاء الفاتورة</button></div>`;
+}
+function checkout(){
+  const c=cart();if(!c.length)return;
+  if(!confirm(`تسجيل بيع ${c.map(i=>i.quantity+' × '+i.name).join(' + ')}، المجموع ${money(sumCart(c))}؟ لا يمكن تعديله أو حذفه بعدها.`))return;
+  try{
+    // تُفرغ الفاتورة أولاً كي لا تُحسب القطع مرتين، وتعود إن فشل الحفظ
+    setCart([]);
+    add('sale',{items:c.map(({product_id,quantity,price})=>({product_id,quantity,price})),method},'بيع '+c.map(i=>`${i.quantity} × ${i.name} بسعر ${i.price}`).join(' + '));
+    method='cash';
+  }catch(er){setCart(c);say(er.message,true)}
+}
 const views={
-  sell(d){return `<div class="card"><h2>اختر الثوب الذي بعته</h2><input id="q" placeholder="بحث بالاسم"></div><div class="gal">${d.products.filter(p=>left(p)>0).map(p=>`<button class="cell pick" data-id="${p.id}">${img(p)}<span>${esc(p.name)}</span><b>${left(p)}</b></button>`).join('')}</div>`},
+  sell(d){return cartCard()+`<div class="card"><h2>${cart().length?'أضف صنفاً آخر':'اختر القطعة التي بعتها'}</h2><input id="q" placeholder="بحث بالاسم"></div><div class="gal">${d.products.filter(p=>free(p)>0).map(p=>`<button class="cell pick" data-id="${p.id}">${img(p)}<span>${esc(p.name)}</span><b>${free(p)}</b></button>`).join('')}</div>`},
   gal(d){return `<div class="card"><h2>المعرض (للمشاهدة فقط)</h2></div><div class="gal">${d.products.map(p=>`<div class="cell">${img(p)}<span>${esc(p.name)}</span><b>${left(p)}</b></div>`).join('')}</div>`},
   exp(d){
     const day=d.day||{allowance:1500,today:0,month:0},now=today();
@@ -158,6 +181,10 @@ function render(){
   $('#main').innerHTML=(d.me?'':'<div class="card">افتح الإنترنت مرة واحدة لتحميل المعرض.</div>')+(ns.length?`<div class="card"><h2>بانتظار مراجعة المدير</h2>${ns.map(n=>`<div class="row"><span>${esc(n.label)}<br><small>${esc(n.reason)} · ${when(n.at)}</small></span></div>`).join('')}<button class="alt" id="seen">فهمت</button></div>`:'')+views[tab](d);
   if($('#seen'))$('#seen').onclick=()=>{save('anaqaw_notes_'+uid(),[]);render()};
   document.querySelectorAll('.pick').forEach(b=>b.onclick=()=>sell(d.products.find(p=>p.id===b.dataset.id)));
+  document.querySelectorAll('.del').forEach(b=>b.onclick=()=>{setCart(cart().filter((_,n)=>n!==Number(b.dataset.n)));render()});
+  if($('#done'))$('#done').onclick=checkout;
+  if($('#clear'))$('#clear').onclick=()=>{if(confirm('إلغاء كل الفاتورة؟')){setCart([]);render()}};
+  if($('#method'))$('#method').onchange=e=>method=e.target.value;
   if($('#q'))$('#q').oninput=e=>document.querySelectorAll('.pick').forEach(b=>b.style.display=b.querySelector('span').textContent.includes(e.target.value.trim())?'':'none');
   if($('#ef'))$('#ef').onsubmit=e=>{e.preventDefault();try{
     const name=$('#en').value.trim(),amount=num($('#ea').value);
