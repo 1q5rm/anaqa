@@ -94,7 +94,7 @@ async function render(){
       api('profiles?select=id,full_name,daily_allowance&role=eq.worker'),
       api('worker_requests?select=*&status=eq.pending&order=at.desc'),
       api('expenses?select=amount,note,created_at,worker_id&deleted_at=is.null&worker_id=not.is.null&order=created_at.desc'+range),
-      api('sales?select=total,created_at,payment_method,seller_id,sale_items(products(name))&cancelled_at=is.null&order=created_at.desc&limit=500'+range)]);
+      api('sales?select=total,created_at,payment_method,seller_id,sale_items(quantity,products(name))&cancelled_at=is.null&order=created_at.desc&limit=500'+range)]);
     const name=id=>esc(workers.find(w=>w.id===id)?.full_name||'');
     m.innerHTML=`<div class="card"><h2>تحتاج موافقتك (${reqs.length})</h2>${reqs.map(r=>`<div><div class="row"><span>${esc(r.label)}<br><small>${name(r.worker_id)} · ${esc(r.reason)} · ${when(r.at)}</small></span></div><button class="ok" data-id="${r.id}">موافقة وتسجيل</button><button class="bad no" data-id="${r.id}">رفض</button></div>`).join('')||'<small>لا توجد طلبات</small>'}</div>
     <div class="card"><input type="month" id="mo" value="${month}"></div>
@@ -105,7 +105,7 @@ async function render(){
       return `<div class="card"><h2>${esc(w.full_name)}</h2><div class="row"><span>استهلاك الشهر</span><b>${money(total(e))}</b></div>
       ${Object.entries(days).map(([d,a])=>`<div class="row"><span>${d}<br><small>${a.map(x=>esc(x.note)+' '+Number(x.amount)).join('، ')}</small></span><span>${money(total(a))}<br><small>المتبقي ${money(Math.max(0,w.daily_allowance-total(a)))}</small></span></div>`).join('')}
       <div class="row"><span>مبيعاته في الشهر (${s.length})</span><b>${money(total(s))}</b></div>
-      ${s.slice(0,30).map(x=>`<div class="row"><span>${esc(x.sale_items[0]?.products?.name)}<br><small>${when(x.created_at)} · ${x.payment_method==='cash'?'نقداً':'تحويل'}</small></span><b>${money(x.total)}</b></div>`).join('')}
+      ${s.slice(0,30).map(x=>`<div class="row"><span>${x.sale_items.map(i=>i.quantity+' × '+esc(i.products?.name)).join(' + ')}<br><small>${when(x.created_at)} · ${x.payment_method==='cash'?'نقداً':'تحويل'}</small></span><b>${money(x.total)}</b></div>`).join('')}
       <small>المخصص اليومي</small><input class="al" inputmode="numeric" value="${Number(w.daily_allowance)}"><button class="alt setal" data-id="${w.id}">حفظ المخصص</button></div>`}).join('')}
     <div class="card"><h2>تفعيل حساب عامل</h2><input id="we" type="email" placeholder="بريد العامل"><input id="wn" placeholder="اسم العامل"><button id="link">تفعيل</button></div>`;
     $('#mo').onchange=e=>{month=e.target.value||month;render()};
