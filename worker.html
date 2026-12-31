@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>البائع</title>
+<link rel="apple-touch-icon" href="icon.png?v=1">
+<link rel="icon" href="icon.png?v=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#04140f;color:#fff;padding-bottom:90px}
+header{background:#14332b;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header h1{margin:0;font-size:18px;color:#f1d488}
+header small{color:#e8e3d9}
+main{padding:10px;max-width:640px;margin:auto}
+.card{background:#06211a;border:1.5px solid #d4a94a;border-radius:14px;padding:12px;margin-bottom:10px}
+h2{font-size:16px;margin:0 0 10px;color:#f1d488}
+input,select,button{font:inherit;font-size:16px;border-radius:10px;border:1px solid #cfc9be;padding:11px;width:100%;margin-bottom:8px;background:#fff;color:#111}
+button{background:#d4a94a;color:#14100a;border:0;font-weight:700}
+button.alt{background:#e8e3d9}
+button.bad{background:#a32d22;color:#fff}
+button:disabled{opacity:.5}
+small{color:#c9c3b6}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #d4a94a44}
+.row:last-child{border:0}
+.gal{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.cell{border:1.5px solid #d4a94a;border-radius:10px;overflow:hidden;background:#06211a;text-align:center;font-size:12px;padding:0;margin:0;color:#fff;font-weight:400;overflow-wrap:anywhere}
+.cell img,.noshot{width:100%;aspect-ratio:1;object-fit:contain;background:#fbf7ec;display:flex;align-items:center;justify-content:center;color:#a89c80}
+.cell b{display:block;color:#f1d488;font-size:14px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;padding:4px 4px env(safe-area-inset-bottom)}
+nav button{background:none;color:#6d675d;margin:0}
+nav button.on{background:#e4eee9;color:#14332b}
+nav[hidden],button[hidden]{display:none}
+#msg{position:fixed;top:10px;left:10px;right:10px;padding:12px;border-radius:10px;display:none;z-index:9;text-align:center}
+#ask{position:fixed;inset:0;z-index:8;background:#000a;display:flex;align-items:center;padding:16px;overflow:auto}
+#ask .card{width:100%;max-width:420px;margin:auto}
+#ask img{width:100%;max-height:35vh;object-fit:contain;background:#fbf7ec;border-radius:10px}
+.big{font-size:28px;font-weight:800;color:#2ee59d;text-align:center}
+</style>
+</head>
+<body>
+<div id="msg" role="status"></div>
+<header><div><h1>محل الأناقة – البائع</h1><small id="net"></small></div><button id="out" class="alt" style="width:auto;margin:0;padding:6px 12px" hidden>خروج</button></header>
+<main id="main"></main>
+<nav id="nav" hidden></nav>
+<script>
+const SKEY='anaqaw_session';
+const URL_='https://zgidymuiongdrjzpzdfr.supabase.co';
+const KEY='sb_publishable_lZkH4V61jAZgQQIsJf0yZA__8muL5CX';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})+' أوقية';
+function num(v){const s=String(v).trim().replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,]/g,'.');const n=s===''?NaN:Number(s);if(!(n>0))throw Error('اكتب مبلغاً صحيحاً');return n}
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+const when=d=>new Date(d).toLocaleString('en-GB');
+let timer;
+function say(t,bad){const m=$('#msg');m.textContent=t;m.style.background=bad?'#a32d22':'#1c6b48';m.style.display='block';clearTimeout(timer);timer=setTimeout(()=>m.style.display='none',4500)}
+let session=load(SKEY,null);
+const offline=e=>e instanceof TypeError||e.name==='TimeoutError'||e.name==='AbortError';
+async function auth(type,body){
+  const r=await fetch(URL_+'/auth/v1/token?grant_type='+type,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){const e=Error(type==='password'?'البريد أو كلمة المرور غير صحيحة':'انتهت الجلسة، سجل الدخول من جديد');e.status=r.status;throw e}
+  session={token:d.access_token,refresh:d.refresh_token,uid:d.user.id,exp:Date.now()+(d.expires_in-60)*1000};save(SKEY,session);
+}
+async function api(path,{method='GET',body}={}){
+  if(!session)throw Error('سجل الدخول أولاً');
+  if(Date.now()>session.exp){
+    try{await auth('refresh_token',{refresh_token:session.refresh})}
+    catch(e){if(e.status===400||e.status===401||e.status===403){session=null;localStorage.removeItem(SKEY);render()}throw e}
+  }
+  const r=await fetch(URL_+'/rest/v1/'+path,{method,headers:{apikey:KEY,Authorization:'Bearer '+session.token,'Content-Type':'application/json'},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+  const t=await r.text(),d=t?JSON.parse(t):null;
+  if(!r.ok)throw Error(d?.message||'حدث خطأ');
+  return d;
+}
+const rpc=(f,body={})=>api('rpc/'+f,{method:'POST',body});
+async function run(btn,fn){if(btn.disabled)return;btn.disabled=true;try{await fn()}catch(e){say(offline(e)?'لا يوجد اتصال بالإنترنت':e.message,true)}btn.disabled=false}
+function loginForm(title,done){
+  $('#main').innerHTML=`<form class="card" id="login"><h2>${title}</h2><input id="em" type="email" placeholder="البريد الإلكتروني" required autocomplete="username"><input id="pw" type="password" placeholder="كلمة المرور" required autocomplete="current-password"><button id="go">دخول</button></form>`;
+  $('#login').onsubmit=e=>{e.preventDefault();run($('#go'),async()=>{await auth('password',{email:$('#em').value.trim(),password:$('#pw').value});await done()})};
+}
+let tab='sell',flushing=false;
+const uid=()=>session?.uid;
+const queue=()=>load('anaqaw_q',[]);
+const mine=()=>queue().filter(x=>x.uid===uid());
+const data=()=>load('anaqaw_data_'+uid(),{products:[],day:null,me:null});
+const notes=()=>load('anaqaw_notes_'+uid(),[]);
+const pid=()=>crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
+const img=p=>p.image_path?`<img loading="lazy" alt="" src="${URL_}/storage/v1/object/public/product-images/${encodeURIComponent(p.image_path)}">`:'<div class="noshot">بلا صورة</div>';
+const today=()=>new Date().toISOString().slice(0,10); // توقيت نواكشوط = UTC
+// الكمية الظاهرة = آخر كمية من المدير ناقص ما لم يُرسل بعد
+const left=p=>p.quantity-mine().filter(x=>x.kind==='sale'&&x.data.product_id===p.id).length;
+function status(){const n=session?mine().length:0;$('#net').textContent=(navigator.onLine?'':'دون إنترنت')+(n?' · بانتظار الإرسال: '+n:'')}
+async function refresh(){
+  const me=(await api('profiles?select=full_name,role&id=eq.'+uid()))[0];
+  if(!me){session=null;localStorage.removeItem(SKEY);render();throw Error('هذا الحساب لم يفعّله المدير بعد')}
+  const [products,day]=await Promise.all([rpc('worker_products'),rpc('worker_day')]);
+  save('anaqaw_data_'+uid(),{me,products,day});
+  products.forEach(p=>p.image_path&&fetch(URL_+'/storage/v1/object/public/product-images/'+encodeURIComponent(p.image_path),{mode:'no-cors'}).catch(()=>{}));
+}
+// كل عملية تُحفظ في الهاتف أولاً ثم تُرسل، ورقمها الفريد يمنع تكرارها
+async function sync(){
+  if(flushing||!session||!navigator.onLine){status();return}
+  flushing=true;
+  try{
+    for(const x of mine()){
+      const r=await rpc('worker_submit',{p_client_id:x.id,p_kind:x.kind,p_data:x.data,p_at:x.at});
+      save('anaqaw_q',queue().filter(y=>y.id!==x.id));
+      if(r.status==='pending'){save('anaqaw_notes_'+uid(),[{label:x.label,reason:r.reason,at:x.at},...notes()].slice(0,10));say(x.label+': '+r.reason,true)}
+      else say('وصلت للمدير: '+x.label);
+    }
+    await refresh();
+    if(!$('#ask')&&!['INPUT','SELECT'].includes(document.activeElement?.tagName))render();
+  }catch(e){if(!offline(e))say(e.message,true)}
+  finally{flushing=false;status()}
+}
+function add(kind,d,label){
+  try{save('anaqaw_q',[...queue(),{id:pid(),uid:uid(),kind,data:d,label,at:new Date().toISOString()}])}
+  catch{throw Error('ذاكرة الهاتف ممتلئة: لم تُحفظ العملية')}
+  say('حُفظت في الهاتف');render();sync();
+}
+function sell(p){
+  if(left(p)<1)return say('لا توجد قطعة متوفرة',true);
+  document.body.insertAdjacentHTML('beforeend',`<div id="ask"><form class="card" id="f">${img(p)}<h2>${esc(p.name)}</h2><input id="price" inputmode="decimal" placeholder="المبلغ الذي بعت به" autocomplete="off"><select id="method"><option value="cash">نقداً</option><option value="transfer">تحويل</option></select><button>تسجيل البيع</button><button type="button" class="alt" id="shut">إلغاء</button></form></div>`);
+  $('#shut').onclick=()=>$('#ask').remove();$('#price').focus();
+  $('#f').onsubmit=e=>{e.preventDefault();try{
+    const price=num($('#price').value);
+    if(!confirm(`تسجيل بيع ${p.name} بمبلغ ${money(price)}؟ لا يمكن تعديله أو حذفه بعدها.`))return;
+    const method=$('#method').value;$('#ask').remove();
+    add('sale',{product_id:p.id,price,method},`بيع ${p.name} بمبلغ ${price}`);
+  }catch(er){say(er.message,true)}};
+}
+const views={
+  sell(d){return `<div class="card"><h2>اختر الثوب الذي بعته</h2><input id="q" placeholder="بحث بالاسم"></div><div class="gal">${d.products.filter(p=>left(p)>0).map(p=>`<button class="cell pick" data-id="${p.id}">${img(p)}<span>${esc(p.name)}</span><b>${left(p)}</b></button>`).join('')}</div>`},
+  gal(d){return `<div class="card"><h2>المعرض (للمشاهدة فقط)</h2></div><div class="gal">${d.products.map(p=>`<div class="cell">${img(p)}<span>${esc(p.name)}</span><b>${left(p)}</b></div>`).join('')}</div>`},
+  exp(d){
+    const day=d.day||{allowance:1500,today:0,month:0},now=today();
+    const waiting=mine().filter(x=>x.kind==='expense');
+    const sum=a=>a.reduce((n,x)=>n+x.data.amount,0);
+    const spent=(day.day===now?Number(day.today):0)+sum(waiting.filter(x=>x.at.slice(0,10)===now));
+    const month=(day.day?.slice(0,7)===now.slice(0,7)?Number(day.month):0)+sum(waiting.filter(x=>x.at.slice(0,7)===now.slice(0,7)));
+    return `<div class="card"><h2>مصروفي اليومي</h2><div class="row"><span>المخصص اليومي</span><b>${money(day.allowance)}</b></div><div class="row"><span>استهلكت اليوم</span><b>${money(spent)}</b></div><div class="row"><span>المتبقي اليوم</span><b style="color:#2ee59d">${money(Math.max(0,day.allowance-spent))}</b></div><div class="row"><span>مجموع هذا الشهر</span><b>${money(month)}</b></div></div>
+    <form class="card" id="ef" data-left="${day.allowance-spent}"><input id="en" placeholder="اسم الاستهلاك (غداء، شرب...)" autocomplete="off"><input id="ea" inputmode="decimal" placeholder="المبلغ" autocomplete="off"><button>تسجيل</button></form>`}
+};
+function render(){
+  status();$('#out').hidden=$('#nav').hidden=!session;$('#ask')?.remove();
+  if(!session)return loginForm('دخول العامل',async()=>{await refresh();render();sync()});
+  const d=data(),nav=$('#nav');
+  nav.innerHTML=[['sell','البيع'],['gal','المعرض'],['exp','مصروفي']].map(([k,n])=>`<button data-t="${k}" class="${k===tab?'on':''}">${n}</button>`).join('');
+  nav.querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+  const ns=notes();
+  $('#main').innerHTML=(d.me?'':'<div class="card">افتح الإنترنت مرة واحدة لتحميل المعرض.</div>')+(ns.length?`<div class="card"><h2>بانتظار مراجعة المدير</h2>${ns.map(n=>`<div class="row"><span>${esc(n.label)}<br><small>${esc(n.reason)} · ${when(n.at)}</small></span></div>`).join('')}<button class="alt" id="seen">فهمت</button></div>`:'')+views[tab](d);
+  if($('#seen'))$('#seen').onclick=()=>{save('anaqaw_notes_'+uid(),[]);render()};
+  document.querySelectorAll('.pick').forEach(b=>b.onclick=()=>sell(d.products.find(p=>p.id===b.dataset.id)));
+  if($('#q'))$('#q').oninput=e=>document.querySelectorAll('.pick').forEach(b=>b.style.display=b.querySelector('span').textContent.includes(e.target.value.trim())?'':'none');
+  if($('#ef'))$('#ef').onsubmit=e=>{e.preventDefault();try{
+    const name=$('#en').value.trim(),amount=num($('#ea').value);
+    if(!name)throw Error('اكتب اسم الاستهلاك');
+    if(amount>Number(e.target.dataset.left)&&!confirm('هذا يتجاوز المخصص اليومي، ولن يُحتسب إلا بموافقة المدير. ترسله؟'))return;
+    add('expense',{name,amount},`مصروف ${name} بمبلغ ${amount}`);
+  }catch(er){say(er.message,true)}};
+}
+$('#out').onclick=()=>{
+  if(mine().length)return say('لا يمكن الخروج: توجد عمليات لم تُرسل بعد',true);
+  if(!navigator.onLine&&!confirm('لن تستطيع الدخول من جديد دون إنترنت. تخرج؟'))return;
+  session=null;localStorage.removeItem(SKEY);render();
+};
+addEventListener('online',sync);addEventListener('offline',status);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+setInterval(sync,30000);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();sync();
+</script>
+</body></html>
