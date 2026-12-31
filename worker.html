@@ -92,7 +92,7 @@ const pid=()=>crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100
 const img=p=>p.image_path?`<img loading="lazy" alt="" src="${URL_}/storage/v1/object/public/product-images/${encodeURIComponent(p.image_path)}">`:'<div class="noshot">بلا صورة</div>';
 const today=()=>new Date().toISOString().slice(0,10); // توقيت نواكشوط = UTC
 // الكمية الظاهرة = آخر كمية من المدير ناقص ما لم يُرسل بعد
-const left=p=>p.quantity-mine().filter(x=>x.kind==='sale'&&x.data.product_id===p.id).length;
+const left=p=>p.quantity-mine().filter(x=>x.kind==='sale'&&x.data.product_id===p.id).reduce((n,x)=>n+(x.data.quantity||1),0);
 function status(){const n=session?mine().length:0;$('#net').textContent=(navigator.onLine?'':'دون إنترنت')+(n?' · بانتظار الإرسال: '+n:'')}
 async function refresh(){
   const me=(await api('profiles?select=full_name,role&id=eq.'+uid()))[0];
@@ -124,13 +124,16 @@ function add(kind,d,label){
 }
 function sell(p){
   if(left(p)<1)return say('لا توجد قطعة متوفرة',true);
-  document.body.insertAdjacentHTML('beforeend',`<div id="ask"><form class="card" id="f">${img(p)}<h2>${esc(p.name)}</h2><input id="price" inputmode="decimal" placeholder="المبلغ الذي بعت به" autocomplete="off"><select id="method"><option value="cash">نقداً</option><option value="transfer">تحويل</option></select><button>تسجيل البيع</button><button type="button" class="alt" id="shut">إلغاء</button></form></div>`);
+  document.body.insertAdjacentHTML('beforeend',`<div id="ask"><form class="card" id="f">${img(p)}<h2>${esc(p.name)}</h2><small>كم قطعة بعت؟ (المتوفر ${left(p)})</small><input id="qty" inputmode="numeric" value="1" autocomplete="off"><small>سعر القطعة الواحدة</small><input id="price" inputmode="decimal" placeholder="المبلغ الذي بعت به القطعة" autocomplete="off"><div class="big" id="total"></div><select id="method"><option value="cash">نقداً</option><option value="transfer">تحويل</option></select><button>تسجيل البيع</button><button type="button" class="alt" id="shut">إلغاء</button></form></div>`);
   $('#shut').onclick=()=>$('#ask').remove();$('#price').focus();
+  $('#f').oninput=()=>{try{$('#total').textContent='المجموع: '+money(num($('#qty').value)*num($('#price').value))}catch{$('#total').textContent=''}};
   $('#f').onsubmit=e=>{e.preventDefault();try{
-    const price=num($('#price').value);
-    if(!confirm(`تسجيل بيع ${p.name} بمبلغ ${money(price)}؟ لا يمكن تعديله أو حذفه بعدها.`))return;
+    const price=num($('#price').value),quantity=num($('#qty').value);
+    if(!Number.isInteger(quantity))throw Error('عدد القطع يجب أن يكون عدداً كاملاً');
+    if(quantity>left(p))throw Error('المتوفر '+left(p)+' فقط');
+    if(!confirm(`تسجيل بيع ${quantity} × ${p.name}، سعر القطعة ${money(price)}، المجموع ${money(quantity*price)}؟ لا يمكن تعديله أو حذفه بعدها.`))return;
     const method=$('#method').value;$('#ask').remove();
-    add('sale',{product_id:p.id,price,method},`بيع ${p.name} بمبلغ ${price}`);
+    add('sale',{product_id:p.id,quantity,price,method},`بيع ${quantity} × ${p.name} بسعر ${price} للقطعة`);
   }catch(er){say(er.message,true)}};
 }
 const views={
