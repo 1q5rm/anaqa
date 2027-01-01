@@ -450,7 +450,7 @@ async gal(m){
   let tBuy=0,tSale=0;const tGain=sold.sales_total-sold.cost_total;
   ps.forEach(p=>{tSale+=p.quantity*(Number(p.sale_price)||0);tBuy+=p.quantity*(cost[p.id]||0)});
   const short=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:0});
-  m.innerHTML=hero(GAL,1024,272,[['out',28,53,197,77],['back',370,18,284,80]])+`<div class="galpage"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b>${mgr?`<span>مبلغ الشراء</span><b>${short(tBuy)}</b><span>الأرباح</span><b style="color:#a3e635">${short(tGain)}</b><span>سعر البيع</span><b>${short(tSale)}</b>`:''}</div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):'<div class="noshot">أضف صورة</div>'}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${mgr?`<small style="color:#e8e3d9;display:block">شراء ${cost[p.id]>0?short(cost[p.id]):'—'}</small>`:''}${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}<p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
+  m.innerHTML=hero(GAL,1024,272,[['out',28,53,197,77],['back',370,18,284,80]])+`<div class="galpage"><div class="total"><span>مجموع القطع</span><b>${ps.reduce((n,p)=>n+p.quantity,0).toLocaleString('en-US')}</b>${mgr?`<span>مبلغ الشراء</span><b>${short(tBuy)}</b><span>الأرباح</span><b style="color:#a3e635">${short(tGain)}</b><span>سعر البيع</span><b>${short(tSale)}</b>`:''}</div><div class="gal">${ps.map(p=>`<div class="cell">${p.image_path?pic(p).replace('class="pic"','class="shot"'):'<div class="noshot">أضف صورة</div>'}<div class="cap"><span>${esc(p.name)}</span><b>${p.quantity}</b>${mgr?`<small style="color:#e8e3d9;display:block">شراء ${cost[p.id]>0?short(cost[p.id]):'—'}</small>`:''}${me.role==='manager'?`<span class="act"><button class="galadd" data-id="${p.id}">إضافة</button><button class="bad galdel" data-id="${p.id}">حذف</button></span>${p.image_path?`<span class="act"><button class="alt galnopic" data-id="${p.id}">حذف الصورة</button></span>`:''}`:''}</div></div>`).join('')}</div>${ps.length?'':'<div class="card">لا توجد منتجات</div>'}<p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);
   bindCam();
   each('.galadd',async id=>{const p=ps.find(x=>x.id===id);
@@ -469,6 +469,9 @@ async gal(m){
       }
       await render()});
   });
+  each('.galnopic',async id=>{const p=ps.find(x=>x.id===id);
+    if(!confirm('حذف صورة «'+p.name+'»؟ يبقى الاسم والعدد.'))return;
+    await api('products?id=eq.'+id,{method:'PATCH',body:{image_path:null}});say('حُذفت الصورة');await render()});
   each('.galdel',async id=>{const p=ps.find(x=>x.id===id);
     if(!(p.quantity>0))return say('العدد صفر، لا توجد قطع للحذف',true);
     m.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>${esc(p.name)} — العدد ${p.quantity}</h2><small>كم قطعة تحذف؟ (الاسم والصورة يبقيان)</small><input id="delq" inputmode="numeric" placeholder="العدد"><button class="bad" id="ok">حذف العدد</button><button class="alt" id="no">إلغاء</button></div></div>`);
