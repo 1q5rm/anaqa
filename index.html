@@ -511,12 +511,12 @@ async home(m){
   const debt=bal.reduce((a,b)=>a+Number(b),0);
   const [nt]=await rpc('net_totals',{});
   const owed=(await supData()).total;
-  const deposits=sumDep(await depRows()); // تدخل الصندوق، ولا تدخل الصافي
+  const deposits=sumDep(await depRows()); // تدخل الصافي، ولا تدخل الصندوق
   const stats=[['مبيعات اليوم',r.sales_total,'sales'],['المصاريف',r.expenses_total,'exp'],['الديون',bal.reduce((a,b)=>a+Number(b),0),'debts'],['الصندوق',box,'cash']];
   const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع'],['sup','ديون على المحل']];
   const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦',sup:'🧾'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
-  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,''],['ديون على المحل',owed,'']].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small></div>`).join('')}</div>
+  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,'']].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small></div>`).join('')}</div>
   <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
@@ -601,8 +601,8 @@ async rep(m){
 async dep(m){
   const ls=await depRows();
   const who={};ls.forEach(x=>who[x.name]=(who[x.name]||0)+Number(x.amount));
-  m.innerHTML=`<div class="card" style="text-align:center"><small>رصيد الإيداع (لا يدخل في الصافي)</small><h2 style="font-size:30px;margin:6px 0">${money(sumDep(ls))}</h2></div>
-  <div class="card"><h2>عملية جديدة</h2><input id="dn" list="depn" placeholder="اسم صاحب الوديعة (اختياري)" autocomplete="off"><datalist id="depn">${Object.keys(who).filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="المبلغ"><input id="dt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="dcash" checked> يدخل الصندوق ويخرج منه</label><button id="din">إيداع</button><button id="dout" class="alt">سحب وديعة</button></div>
+  m.innerHTML=`<div class="card" style="text-align:center"><small>رصيد الإيداع (يدخل في الصافي الكلي)</small><h2 style="font-size:30px;margin:6px 0">${money(sumDep(ls))}</h2></div>
+  <div class="card"><h2>عملية جديدة</h2><input id="dn" list="depn" placeholder="اسم صاحب الوديعة (اختياري)" autocomplete="off"><datalist id="depn">${Object.keys(who).filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="المبلغ"><input id="dt" placeholder="ملاحظة (اختياري)"><button id="din">إيداع</button><button id="dout" class="alt">سحب وديعة</button></div>
   ${Object.keys(who).length?`<div class="card"><h2>أرصدة أصحاب الودائع</h2>${Object.entries(who).map(([n,v])=>`<div class="row"><span>${esc(n||'بلا اسم')}</span><b>${money(v)}</b></div>`).join('')}</div>`:''}
   <div class="card"><h2>العمليات</h2>${ls.map(x=>`<div class="row"><span>${x.amount>0?'إيداع':'سحب'} · ${esc(x.name||'بلا اسم')}<br><small>${when(x.created_at)} ${esc(x.note)}</small></span><b>${money(Math.abs(x.amount))}</b><button class="bad rmd" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا توجد ودائع</small>'}</div>`;
   const add=sign=>async()=>{
@@ -611,7 +611,7 @@ async dep(m){
     // الرصيد من الخادم، لا من النسخة المحفوظة
     if(sign<0){const have=sumDep((await allRows(DEP,send)).filter(x=>x.name===name));if(amount>have)throw Error('رصيد '+(name||'بلا اسم')+' هو '+money(have)+' فقط')}
     if(!confirm((sign>0?'إيداع ':'سحب ')+money(amount)+(name?' — '+name:'')+'؟'))return;
-    await post('deposits',{name,amount:sign*amount,from_cash:$('#dcash').checked,note:$('#dt').value.trim()||null});say('تم التسجيل');await render()};
+    await post('deposits',{name,amount:sign*amount,note:$('#dt').value.trim()||null});say('تم التسجيل');await render()};
   click('#din',add(1));click('#dout',add(-1));
   each('.rmd',async id=>{const x=ls.find(y=>y.id===id);
     if(who[x.name]-Number(x.amount)<0)throw Error('احذف عملية السحب أولاً');
