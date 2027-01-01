@@ -533,7 +533,7 @@ async home(m){
   const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع'],['sup','ديون على المحل'],['fix','إصلاح']];
   const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦',sup:'🧾',fix:'🛠️'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
-  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,''],...(fixes?[['تصحيح',fixes,'±']]:[])].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small>${notes[a]?`<small>${notes[a]}</small>`:''}</div>`).join('')}</div>
+  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${fixes&&nt.net-fixes<0?`<small>النقص قبل العلاج: ${money(fixes-nt.net)}</small>`:''}${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,''],...(fixes?[['علاج النقص',fixes,'±']]:[])].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small>${notes[a]?`<small>${notes[a]}</small>`:''}</div>`).join('')}</div>
   <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
@@ -664,19 +664,21 @@ async sup(m){
     await api('supplier_debts?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async fix(m){
-  const [[nt],ls]=await Promise.all([rpc('net_totals',{}),allRows(FIX)]);
-  const red=nt.net<0;
-  const line=(a,v)=>`<div class="row"><span>${a}</span><b><bdi dir="ltr">${money(v)}</bdi></b></div>`;
-  m.innerHTML=`<div class="card" style="text-align:center"><small>الصافي الكلي</small><h2 style="font-size:30px;margin:6px 0;color:${red?'#c62828':'#1b7f4d'}"><bdi dir="ltr">${money(nt.net)}</bdi></h2><small>${red?'النقص: '+money(-nt.net):'لا يوجد نقص'}</small></div>
-  <div class="card"><h2>ما يُنقص الصافي</h2>${line('المشتريات (المدفوعة)',nt.purchases)}${line('المصاريف',nt.expenses)}<h2 style="margin-top:10px">ما يزيده</h2>${line('رأس المال',nt.capital)}${line('المبيعات المقبوضة',nt.sales)}${line('ديون مسددة',nt.payments)}${Number(nt.capital)?'':'<small>رأس المال صفر: افتح الصندوق واكتب رصيد الفتح.</small>'}</div>
-  <div class="card"><h2>تصحيح</h2><small>يغيّر رقم الصافي فقط، ولا يغيّر الصندوق ولا المخزون.</small><input id="fa" inputmode="decimal" placeholder="المبلغ" value="${red?-nt.net:''}"><input id="fr" placeholder="سبب التصحيح"><button id="fplus">زيادة الصافي</button><button id="fminus" class="alt">إنقاص الصافي</button></div>
-  <div class="card"><h2>التصحيحات السابقة</h2>${ls.map(x=>`<div class="row"><span>${esc(x.reason)}<br><small>${when(x.created_at)}</small></span><b><bdi dir="ltr">${money(x.amount)}</bdi></b><button class="bad rmf" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا توجد</small>'}</div>`;
-  const add=sign=>async()=>{const amount=num($('#fa').value),reason=$('#fr').value.trim();
-    if(!amount)throw Error('أدخل المبلغ');if(!reason)throw Error('اكتب سبب التصحيح');
-    if(!confirm((sign>0?'زيادة':'إنقاص')+' الصافي بمبلغ '+money(amount)+'؟'))return;
-    await post('adjustments',{amount:sign*amount,reason});say('تم التصحيح');await render()};
-  click('#fplus',add(1));click('#fminus',add(-1));
-  each('.rmf',async id=>{if(!confirm('حذف هذا التصحيح؟'))return;
+  const [[nt],ls,dl]=await Promise.all([rpc('net_totals',{}),allRows(FIX),depRows()]);
+  const done=ls.reduce((n,x)=>n+Number(x.amount),0),short=Math.max(0,done-nt.net),left=Math.max(0,-nt.net);
+  const line=(a,v,c)=>`<div class="row"><span>${a}</span><b${c?` style="color:${c}"`:''}><bdi dir="ltr">${money(v)}</bdi></b></div>`;
+  m.innerHTML=`<div class="card"><h2>النقص</h2>${line('النقص قبل العلاج',short,short?'#c62828':'')}${line('عولج منه',done,done?'#1b7f4d':'')}${line('الباقي بلا علاج',left,left?'#c62828':'#1b7f4d')}</div>
+  <div class="card"><h2>من أين جاء</h2>${line('المشتريات (المدفوعة)',nt.purchases)}${line('المصاريف',nt.expenses)}<h2 style="margin-top:10px">ما دخل</h2>${line('رأس المال',nt.capital)}${line('المبيعات المقبوضة',nt.sales)}${line('ديون مسددة',nt.payments)}${line('الإيداع',sumDep(dl))}${Number(nt.cash_diff)?line('زيادة أو نقص الصندوق',nt.cash_diff):''}</div>
+  ${left?`<div class="card"><h2>علاج من مالي الخاص</h2><small>سجّل هنا فقط مالاً دفعته فعلاً من عندك. لا يُحذف شيء، ولا يتغير الصندوق ولا المخزون.</small><input id="fa" inputmode="decimal" placeholder="المبلغ" value="${left}"><input id="fr" placeholder="ملاحظة (اختياري)"><button id="fplus">سجّل العلاج</button><small>إن كان المال لشخص آخر فسجّله في الإيداع باسمه، وإن كان من بيع فسجّل البيع.</small></div>`:''}
+  <div class="card"><h2>سجل العلاج</h2>${ls.map(x=>`<div class="row"><span>${esc(x.reason)}<br><small>${when(x.created_at)}</small></span><b><bdi dir="ltr">${money(x.amount)}</bdi></b><button class="bad rmf" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا يوجد</small>'}</div>`;
+  if(left)click('#fplus',async()=>{const amount=num($('#fa').value),note=$('#fr').value.trim();
+    if(!amount)throw Error('أدخل المبلغ');
+    // النقص من الخادم، لا من النسخة المحفوظة
+    const [now]=await send('rpc/net_totals',{method:'POST',body:{}});
+    if(amount>-now.net)throw Error('النقص الباقي هو '+money(Math.max(0,-now.net))+' فقط');
+    if(!confirm('دفعتُ '+money(amount)+' من مالي الخاص؟'))return;
+    await post('adjustments',{amount,reason:'من مالي الخاص'+(note?' — '+note:'')});say('تم العلاج');await render()});
+  each('.rmf',async id=>{if(!confirm('حذف هذا السجل؟'))return;
     await api('adjustments?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذف');await render()});
 },
 async notes(m){
