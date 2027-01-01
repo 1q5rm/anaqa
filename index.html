@@ -353,9 +353,9 @@ async function depSpent(get=api){
     allRows('purchases?select=id,quantity,unit_cost,created_at,products(name)&'+q,get),
     allRows('expenses?select=id,amount,category,created_at&'+q,get),
     allRows('supplier_debts?select=id,amount,supplier,created_at&kind=eq.pay&'+q,get)]);
-  return [...b.map(x=>({at:x.created_at,text:'بضاعة: '+(x.products?.name||'')+' × '+x.quantity,amount:x.quantity*x.unit_cost})),
-    ...e.map(x=>({at:x.created_at,text:'مصروف: '+x.category,amount:Number(x.amount)})),
-    ...s.map(x=>({at:x.created_at,text:'سداد مورد: '+x.supplier,amount:Number(x.amount)}))].sort((a,b)=>b.at.localeCompare(a.at));
+  return [...b.map(x=>({at:x.created_at,sec:'الوارد',text:'بضاعة: '+(x.products?.name||'')+' × '+x.quantity,amount:x.quantity*x.unit_cost})),
+    ...e.map(x=>({at:x.created_at,sec:'المصاريف',text:'مصروف: '+x.category,amount:Number(x.amount)})),
+    ...s.map(x=>({at:x.created_at,sec:'ديون على المحل',text:'سداد مورد: '+x.supplier,amount:Number(x.amount)}))].sort((a,b)=>b.at.localeCompare(a.at));
 }
 const DEPBOX=id=>`<label><input type="checkbox" id="${id}"> من الإيداع (لا يمس الصندوق)</label>`;
 document.addEventListener('change',e=>{if(e.target.id!=='edep')return;const c=$('#ecash');c.disabled=e.target.checked;c.checked=!e.target.checked});
@@ -620,20 +620,25 @@ async rep(m){
 async dep(m){
   const [ls,spent]=await Promise.all([depRows(),depSpent()]);
   const used=spent.reduce((n,x)=>n+x.amount,0);
-  const who={};ls.forEach(x=>who[x.name]=(who[x.name]||0)+Number(x.amount));
+  const who={},gave={},took={},after={};
+  [...ls].sort((x,y)=>x.created_at.localeCompare(y.created_at)).forEach(x=>{const n=x.name,a=Number(x.amount);who[n]=(who[n]||0)+a;if(a>0)gave[n]=(gave[n]||0)+a;else took[n]=(took[n]||0)-a;after[x.id]=who[n]});
+  const secs={};spent.forEach(x=>secs[x.sec]=(secs[x.sec]||0)+x.amount);
   m.innerHTML=`<div class="card" style="text-align:center"><small>الودائع المحفوظة لأصحابها</small><h2 style="font-size:30px;margin:6px 0">${money(sumDep(ls))}</h2><div class="row"><span>صُرف منه</span><b>${money(used)}</b></div><div class="row"><span>الباقي</span><b>${money(sumDep(ls)-used)}</b></div></div>
-  <div class="card"><h2>عملية جديدة</h2><input id="dn" list="depn" placeholder="اسم صاحب الوديعة (اختياري)" autocomplete="off"><datalist id="depn">${Object.keys(who).filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="المبلغ"><input id="dt" placeholder="ملاحظة (اختياري)"><button id="din">إيداع</button><button id="dout" class="alt">سحب وديعة</button></div>
-  ${Object.keys(who).length?`<div class="card"><h2>أرصدة أصحاب الودائع</h2>${Object.entries(who).map(([n,v])=>`<div class="row"><span>${esc(n||'بلا اسم')}</span><b>${money(v)}</b></div>`).join('')}</div>`:''}
-  <div class="card"><h2>العمليات</h2>${ls.map(x=>`<div class="row"><span>${x.amount>0?'إيداع':'سحب'} · ${esc(x.name||'بلا اسم')}<br><small>${when(x.created_at)} ${esc(x.note)}</small></span><b>${money(Math.abs(x.amount))}</b><button class="bad rmd" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا توجد ودائع</small>'}</div>`;
+  <div class="card"><h2>عملية جديدة</h2><input id="dn" list="depn" placeholder="اسم صاحب الوديعة" autocomplete="off"><datalist id="depn">${Object.keys(who).filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="المبلغ"><input id="dt" placeholder="ملاحظة (اختياري)"><button id="din">إيداع</button><button id="dout" class="alt">سحب وديعة</button></div>
+  ${Object.keys(who).length?`<div class="card"><h2>أصحاب الودائع</h2>${Object.entries(who).map(([n,v])=>`<div class="row"><span>${esc(n||'بلا اسم')}<br><small>أودع ${money(gave[n]||0)} · أخذ ${money(took[n]||0)}</small></span><b>له ${money(v)}</b></div>`).join('')}</div>`:''}
+  <div class="card"><h2>الإيداع والسحب</h2>${ls.map(x=>`<div class="row"><span>${x.amount>0?'أودع':'<span style="color:#a32d24">أخذ</span>'} <b>${esc(x.name||'بلا اسم')}</b><br><small>${when(x.created_at)} ${esc(x.note)}</small><br><small>بقي له ${money(after[x.id])}</small></span><b>${money(Math.abs(x.amount))}</b><button class="bad rmd" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا توجد ودائع</small>'}</div>`;
   const add=sign=>async()=>{
     const name=$('#dn').value.trim().replace(/\s+/g,' '),amount=num($('#da').value);
     if(!amount)throw Error('أدخل المبلغ');
+    if(!name&&!(sign<0&&who['']>0))throw Error('اكتب اسم صاحب الوديعة');
     // الرصيد من الخادم، لا من النسخة المحفوظة
-    if(sign<0){const have=sumDep((await allRows(DEP,send)).filter(x=>x.name===name));if(amount>have)throw Error('رصيد '+(name||'بلا اسم')+' هو '+money(have)+' فقط')}
+    if(sign<0){const have=sumDep((await allRows(DEP,send)).filter(x=>x.name===name));if(amount>have)throw Error('رصيد '+(name||'بلا اسم')+' هو '+money(have)+' فقط');
+      const left=sumDep(await allRows(DEP,send))-(await depSpent(send)).reduce((n,x)=>n+x.amount,0);
+      if(amount>left)throw Error('الباقي في الإيداع بعد المصروف هو '+money(left)+' فقط')}
     if(!confirm((sign>0?'إيداع ':'سحب ')+money(amount)+(name?' — '+name:'')+'؟'))return;
     await post('deposits',{name,amount:sign*amount,note:$('#dt').value.trim()||null});say('تم التسجيل');await render()};
   click('#din',add(1));click('#dout',add(-1));
-  m.insertAdjacentHTML('beforeend',`<div class="card"><h2>المصروف من الإيداع</h2>${spent.map(x=>`<div class="row"><span>${esc(x.text)}<br><small>${when(x.at)}</small></span><b>${money(x.amount)}</b></div>`).join('')||'<small>لم يُصرف شيء</small>'}</div>`);
+  m.insertAdjacentHTML('beforeend',`<div class="card"><h2>المصروف من الإيداع</h2>${Object.entries(secs).map(([k,v])=>`<div class="row"><span>مجموع ${k}</span><b>${money(v)}</b></div>`).join('')}${spent.map(x=>`<div class="row"><span><b>خانة ${x.sec}</b><br>${esc(x.text)}<br><small>${when(x.at)}</small></span><b>${money(x.amount)}</b></div>`).join('')||'<small>لم يُصرف شيء</small>'}</div>`);
   each('.rmd',async id=>{const x=ls.find(y=>y.id===id);
     if(who[x.name]-Number(x.amount)<0)throw Error('احذف عملية السحب أولاً');
     if(!confirm('حذف هذه العملية؟ لا يمكن استرجاعها من البرنامج.'))return;
