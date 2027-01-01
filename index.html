@@ -524,16 +524,18 @@ async home(m){
   const box=await cashNow(sess[0]);
   const debt=bal.reduce((a,b)=>a+Number(b),0);
   const [nt]=await rpc('net_totals',{});
-  const owed=(await supData()).total;
+  const sd=await supData(),owed=sd.total;
+  // سداد ديون المحل سطر مستقل: لا يصعد من الدَّين شيء إلى المشتريات
+  const supPaid=sd.rows.filter(x=>x.kind==='pay').reduce((n,x)=>n+Number(x.amount),0);
   const deposits=sumDep(await depRows());
   const used=(await depSpent()).reduce((n,x)=>n+x.amount,0);
   const fixes=(await allRows(FIX)).reduce((n,x)=>n+Number(x.amount),0);
-  const notes={'المشتريات':owed?'على الدَّين: '+money(owed):'','الإيداع':used?'صُرف '+money(used)+' · الباقي '+money(deposits-used):''}; // تدخل الصافي، ولا تدخل الصندوق
+  const notes={'الإيداع':used?'صُرف '+money(used)+' · الباقي '+money(deposits-used):''}; // تدخل الصافي، ولا تدخل الصندوق
   const stats=[['مبيعات اليوم',r.sales_total,'sales'],['المصاريف',r.expenses_total,'exp'],['الديون',bal.reduce((a,b)=>a+Number(b),0),'debts'],['الصندوق',box,'cash']];
   const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع'],['sup','ديون على المحل'],['fix','إصلاح']];
   const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦',sup:'🧾',fix:'🛠️'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
-  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${fixes&&nt.net-fixes<0?`<small>النقص قبل العلاج: ${money(fixes-nt.net)}</small>`:''}${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,''],...(fixes?[['علاج النقص',fixes,'±']]:[])].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small>${notes[a]?`<small>${notes[a]}</small>`:''}</div>`).join('')}</div>
+  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${fixes&&nt.net-fixes<0?`<small>النقص قبل العلاج: ${money(fixes-nt.net)}</small>`:''}${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases-supPaid,'−'],...(supPaid?[['سداد ديون المحل',supPaid,'−']]:[]),['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,''],...(fixes?[['علاج النقص',fixes,'±']]:[])].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small>${notes[a]?`<small>${notes[a]}</small>`:''}</div>`).join('')}</div>
   <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
@@ -664,11 +666,12 @@ async sup(m){
     await api('supplier_debts?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async fix(m){
-  const [[nt],ls,dl]=await Promise.all([rpc('net_totals',{}),allRows(FIX),depRows()]);
+  const [[nt],ls,dl,sd]=await Promise.all([rpc('net_totals',{}),allRows(FIX),depRows(),supData()]);
+  const supPaid=sd.rows.filter(x=>x.kind==='pay').reduce((n,x)=>n+Number(x.amount),0);
   const done=ls.reduce((n,x)=>n+Number(x.amount),0),short=Math.max(0,done-nt.net),left=Math.max(0,-nt.net);
   const line=(a,v,c)=>`<div class="row"><span>${a}</span><b${c?` style="color:${c}"`:''}><bdi dir="ltr">${money(v)}</bdi></b></div>`;
   m.innerHTML=`<div class="card"><h2>النقص</h2>${line('النقص قبل العلاج',short,short?'#c62828':'')}${line('عولج منه',done,done?'#1b7f4d':'')}${line('الباقي بلا علاج',left,left?'#c62828':'#1b7f4d')}</div>
-  <div class="card"><h2>من أين جاء</h2>${line('المشتريات (المدفوعة)',nt.purchases)}${line('المصاريف',nt.expenses)}<h2 style="margin-top:10px">ما دخل</h2>${line('رأس المال',nt.capital)}${line('المبيعات المقبوضة',nt.sales)}${line('ديون مسددة',nt.payments)}${line('الإيداع',sumDep(dl))}${Number(nt.cash_diff)?line('زيادة أو نقص الصندوق',nt.cash_diff):''}</div>
+  <div class="card"><h2>من أين جاء</h2>${line('المشتريات (المدفوعة)',nt.purchases-supPaid)}${supPaid?line('سداد ديون المحل',supPaid):''}${line('المصاريف',nt.expenses)}<h2 style="margin-top:10px">ما دخل</h2>${line('رأس المال',nt.capital)}${line('المبيعات المقبوضة',nt.sales)}${line('ديون مسددة',nt.payments)}${line('الإيداع',sumDep(dl))}${Number(nt.cash_diff)?line('زيادة أو نقص الصندوق',nt.cash_diff):''}</div>
   ${left?`<div class="card"><h2>علاج من مالي الخاص</h2><small>سجّل هنا فقط مالاً دفعته فعلاً من عندك. لا يُحذف شيء، ولا يتغير الصندوق ولا المخزون.</small><input id="fa" inputmode="decimal" placeholder="المبلغ" value="${left}"><input id="fr" placeholder="ملاحظة (اختياري)"><button id="fplus">سجّل العلاج</button><small>إن كان المال لشخص آخر فسجّله في الإيداع باسمه، وإن كان من بيع فسجّل البيع.</small></div>`:''}
   <div class="card"><h2>سجل العلاج</h2>${ls.map(x=>`<div class="row"><span>${esc(x.reason)}<br><small>${when(x.created_at)}</small></span><b><bdi dir="ltr">${money(x.amount)}</bdi></b><button class="bad rmf" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا يوجد</small>'}</div>`;
   if(left)click('#fplus',async()=>{const amount=num($('#fa').value),note=$('#fr').value.trim();
