@@ -122,6 +122,7 @@ body:has(.gal) .total span{font-size:12px}
 #net{position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));z-index:7;width:auto;margin:0;padding:6px 10px;font-size:12px;background:#a32d22}
 #net[hidden]{display:none}
 #book .card,#book input,#book select{color:#14211d}
+button[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -307,10 +308,28 @@ const way={cash:'نقداً',transfer:'تحويل',credit:'دَين'};
 const rep=(n,[r])=>`<div class="card"><h2>${n}</h2>${[['المبيعات',r.sales_total],['رأس مال البضاعة المباعة',r.cost_total],['ربح البضاعة',r.sales_total-r.cost_total],['المصاريف',r.expenses_total],['صافي الربح (بعد المصاريف)',r.net_profit]].map(([a,b])=>`<div class="row"><span>${a}</span><b>${money(b)}</b></div>`).join('')}</div>`;
 const saleRows=(ls,label)=>ls.map(x=>`<div class="row"><span>${money(x.total)} · ${way[x.payment_method]}<br><small>${x.sale_items.map(i=>esc((i.item_name||i.products?.name))+' × '+i.quantity).join('، ')}<br>${when(x.created_at)}</small></span>${label?`<button class="bad cancel" data-id="${x.id}">${label}</button>`:''}</div>`).join('')||'<small>لا توجد فواتير</small>';
 const bindCancel=q=>each('.cancel',async id=>{if(!confirm(q))return;await rpc('cancel_sale',{p_sale_id:id});say('تم');await render()});
+// يجلب كل الصفوف على دفعات، لأن الخادم يحد عدد الصفوف في الطلب الواحد
+async function allRows(path,get=api){
+  const out=[];
+  for(;;){const page=await get(path+'&limit=1000&offset='+out.length);if(!page.length)return out;out.push(...page)}
+}
+// النسخة الاحتياطية: من الخادم مباشرة (لا من النسخة المحفوظة) مع ما لم يُرسل بعد
+const TABLES={products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
+async function makeBackup(){
+  const data={app:'محل الأناقة',created_at:new Date().toISOString(),tables:{},unsent:queue.get()};
+  for(const [t,k] of Object.entries(TABLES))data.tables[t]=await allRows(t+'?select=*&order='+k,send);
+  return new File([JSON.stringify(data,null,1)],'anaqa-backup-'+data.created_at.slice(0,16).replace(/[T:]/g,'-')+'.json',{type:'application/json'});
+}
+async function saveFile(f){
+  if(navigator.canShare?.({files:[f]})){
+    try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
 // رصيد الصندوق الآن (أو آخر رصيد إقفال)
 async function cashNow(c){
   if(!c)return 0;if(c.closed_at)return c.actual_closing_balance;
-  const mv=await api('cash_moves?select=amount&at=gte.'+encodeURIComponent(c.opened_at));
+  const mv=await allRows('cash_moves?select=amount&order=id&at=gte.'+encodeURIComponent(c.opened_at));
   return mv.reduce((n,x)=>n+Number(x.amount),Number(c.opening_balance));
 }
 // أعداد الأقسام من قاعدة البيانات
@@ -548,7 +567,10 @@ async profit(m){
 },
 async rep(m){
   const iso=d=>d.toISOString().slice(0,10),now=new Date();
-  m.innerHTML=`<div class="card"><h2>تقرير فترة</h2><small>من</small><input type="date" id="from" value="${iso(now).slice(0,8)}01"><small>إلى</small><input type="date" id="to" value="${iso(now)}"><button id="show">عرض التقرير</button></div><div id="res"></div><div class="card"><button id="lg" class="alt">سجل العمليات</button></div>`;
+  m.innerHTML=`<div class="card"><h2>تقرير فترة</h2><small>من</small><input type="date" id="from" value="${iso(now).slice(0,8)}01"><small>إلى</small><input type="date" id="to" value="${iso(now)}"><button id="show">عرض التقرير</button></div><div id="res"></div><div class="card"><button id="lg" class="alt">سجل العمليات</button></div>${me.role==='manager'?'<div class="card"><h2>نسخة احتياطية</h2><small>ملف فيه بيانات المحل (دون الصور). احفظه في مكان خاص.</small><button id="bk">تجهيز النسخة</button><button id="bksave" hidden>حفظ الملف في الهاتف</button></div>':''}`;
+  let file;
+  click('#bk',async()=>{file=await makeBackup();$('#bksave').hidden=false;say('النسخة جاهزة، اضغط «حفظ الملف»')});
+  click('#bksave',()=>saveFile(file));
   click('#show',async()=>{const f=new Date($('#from').value+'T00:00:00'),t=new Date($('#to').value+'T00:00:00');
     if(!(f<=t))throw Error('اختر تاريخين صحيحين');t.setDate(t.getDate()+1);
     $('#res').innerHTML=rep('النتيجة',await rpc('profit_report',{p_from:f.toISOString(),p_to:t.toISOString()}))});
