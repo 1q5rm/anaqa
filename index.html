@@ -259,7 +259,7 @@ queue.set(queue.get().map(x=>x.state==='sending'?{...x,state:'check',err:'أُغ
 async function warm(){
   if(!navigator.onLine)return;
   const mgr=me.role==='manager';
-  const paths=['products?select=*&deleted_at=is.null&order=name','products?select=id,name,quantity,sale_price,image_path&deleted_at=is.null&order=name','customers?select=id,name&deleted_at=is.null&order=name','customers?select=*&order=name',...(mgr?[DEP+'&limit=1000&offset=0','product_costs?select=*','purchases?select=*,products(name)&deleted_at=is.null&order=created_at.desc&limit=100','expenses?select=*&deleted_at=is.null&order=created_at.desc&limit=50']:[])];
+  const paths=['products?select=*&deleted_at=is.null&order=name','products?select=id,name,quantity,sale_price,image_path&deleted_at=is.null&order=name','customers?select=id,name&deleted_at=is.null&order=name','customers?select=*&order=name',...(mgr?[DEP+'&limit=1000&offset=0',CMD+'&limit=1000&offset=0','product_costs?select=*','purchases?select=*,products(name)&deleted_at=is.null&order=created_at.desc&limit=100','expenses?select=*&deleted_at=is.null&order=created_at.desc&limit=50']:[])];
   for(const path of paths)try{const d=await api(path);if(path.startsWith('products'))d.forEach(p=>p.image_path&&fetch(URL_+'/storage/v1/object/public/product-images/'+encodeURIComponent(p.image_path),{mode:'no-cors'}).catch(()=>{}))}catch{}
 }
 let warmed=false;
@@ -288,7 +288,7 @@ async function render(){
   try{
     if(!me){me=(await api('profiles?select=role,full_name&id=eq.'+session.uid))[0];if(!me){say('هذا الحساب ليس له صلاحية',true);return logout()}if(me.role!=='manager'){logout();say('هذا حساب العامل: لا يمكنه دخول نسخة المدير',true);return}}
     const mgr=me.role==='manager';
-    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['people'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['dep'],['sup'],['fix'],['gal']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
+    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['people'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['dep'],['sup'],['cmd'],['fix'],['gal']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
     nav.hidden=mgr;$('#back').hidden=!mgr||tab==='home';document.body.style.paddingBottom=mgr?'20px':'';
     if(!tabs.some(([k])=>k===tab))tab=tabs[0][0];
     nav.innerHTML=tabs.map(([k,n])=>`<button data-t="${k}" class="${k===tab?'on':''}">${n}</button>`).join('');
@@ -314,7 +314,7 @@ async function allRows(path,get=api){
   for(;;){const page=await get(path+'&limit=1000&offset='+out.length);if(!page.length)return out;out.push(...page)}
 }
 // النسخة الاحتياطية: من الخادم مباشرة (لا من النسخة المحفوظة) مع ما لم يُرسل بعد
-const TABLES={adjustments:'id',deposits:'id',supplier_debts:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
+const TABLES={adjustments:'id',deposits:'id',supplier_debts:'id',commandes:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
 async function makeBackup(){
   const data={app:'محل الأناقة',created_at:new Date().toISOString(),tables:{},unsent:queue.get()};
   for(const [t,k] of Object.entries(TABLES))data.tables[t]=await allRows(t+'?select=*&order='+k,send);
@@ -346,6 +346,9 @@ async function supData(get=api){
   rows.forEach(x=>plus(x.supplier,x.kind==='pay'?-Number(x.amount):Number(x.amount)));
   return {buys,rows,bal,total:Object.values(bal).reduce((n,v)=>n+Math.max(0,v),0)};
 }
+// ---- كماند: طلبية لها مبلغ كلي ومقبوض منه، والمقبوض يُضاف إلى الصافي ولا يمس الصندوق ----
+const CMD='commandes?select=*&deleted_at=is.null&order=created_at.desc,id';
+const sumPaid=l=>l.reduce((n,x)=>n+Number(x.paid),0);
 // ---- الصرف من الإيداع (لا يمس الصندوق) ----
 async function depSpent(get=api){
   const q='from_deposit=is.true&deleted_at=is.null&order=created_at.desc,id';
@@ -362,7 +365,7 @@ document.addEventListener('change',e=>{if(e.target.id!=='edep')return;const c=$(
 const FIX='adjustments?select=*&deleted_at=is.null&order=created_at.desc,id';
 // أعداد الأقسام من قاعدة البيانات
 async function loadCounts(){
-  try{const c=await rpc('section_counts',{});c.dep=(await depRows()).length;c.sup=Object.values((await supData()).bal).filter(v=>v>0).length;document.querySelectorAll('[data-count]').forEach(e=>e.textContent=c[e.dataset.count]??'')}catch{}
+  try{const c=await rpc('section_counts',{});c.dep=(await depRows()).length;c.sup=Object.values((await supData()).bal).filter(v=>v>0).length;c.cmd=(await allRows(CMD)).filter(x=>Number(x.paid)<Number(x.total)).length;document.querySelectorAll('[data-count]').forEach(e=>e.textContent=c[e.dataset.count]??'')}catch{}
 }
 // تحديث الأعداد إذا تغيرت البيانات من جهاز آخر
 setInterval(()=>{if(session&&tab==='home'&&!document.hidden)loadCounts()},15000);
@@ -528,14 +531,15 @@ async home(m){
   // سداد ديون المحل سطر مستقل: لا يصعد من الدَّين شيء إلى المشتريات
   const supPaid=sd.rows.filter(x=>x.kind==='pay').reduce((n,x)=>n+Number(x.amount),0);
   const deposits=sumDep(await depRows());
+  const cmdPaid=sumPaid(await allRows(CMD));
   const used=(await depSpent()).reduce((n,x)=>n+x.amount,0);
   const fixes=(await allRows(FIX)).reduce((n,x)=>n+Number(x.amount),0);
   const notes={'الإيداع':used?'صُرف '+money(used)+' · الباقي '+money(deposits-used):''}; // تدخل الصافي، ولا تدخل الصندوق
   const stats=[['مبيعات اليوم',r.sales_total,'sales'],['المصاريف',r.expenses_total,'exp'],['الديون',bal.reduce((a,b)=>a+Number(b),0),'debts'],['الصندوق',box,'cash']];
-  const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع'],['sup','ديون على المحل'],['fix','إصلاح']];
-  const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦',sup:'🧾',fix:'🛠️'};
+  const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع'],['sup','ديون على المحل'],['cmd','كماند'],['fix','إصلاح']];
+  const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦',sup:'🧾',cmd:'📝',fix:'🛠️'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
-  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${fixes&&nt.net-fixes<0?`<small>النقص قبل العلاج: ${money(fixes-nt.net)}</small>`:''}${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases-supPaid,'−'],...(supPaid?[['سداد ديون المحل',supPaid,'−']]:[]),['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,''],...(fixes?[['علاج النقص',fixes,'±']]:[])].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small>${notes[a]?`<small>${notes[a]}</small>`:''}</div>`).join('')}</div>
+  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${fixes&&nt.net-fixes<0?`<small>النقص قبل العلاج: ${money(fixes-nt.net)}</small>`:''}${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases-supPaid,'−'],...(supPaid?[['سداد ديون المحل',supPaid,'−']]:[]),['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,''],['كماند (المقبوض)',cmdPaid,'+'],...(fixes?[['علاج النقص',fixes,'±']]:[])].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small>${notes[a]?`<small>${notes[a]}</small>`:''}</div>`).join('')}</div>
   <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
@@ -665,13 +669,34 @@ async sup(m){
   each('.rms',async id=>{if(!confirm('حذف هذه العملية؟ لا يمكن استرجاعها من البرنامج.'))return;
     await api('supplier_debts?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
+async cmd(m){
+  const ls=await allRows(CMD);
+  const total=ls.reduce((n,x)=>n+Number(x.total),0),paid=sumPaid(ls);
+  m.innerHTML=`<div class="card" style="text-align:center"><small>المقبوض من المبلغ الكلي</small><h2 style="font-size:30px;margin:6px 0">${money(paid)}</h2><div class="row"><span>المبلغ الكلي</span><b>${money(total)}</b></div><div class="row"><span>الباقي</span><b>${money(total-paid)}</b></div></div>
+  <div class="card"><h2>كماند جديد</h2><input id="ci" placeholder="الزبون وماذا طلب"><input id="ct" inputmode="decimal" placeholder="المبلغ الكلي"><input id="cp" inputmode="decimal" placeholder="المبلغ المقبوض"><button id="cadd">حفظ</button><small>المقبوض يُضاف إلى الصافي الكلي، ولا يمس الصندوق. لا تسجل نفس المبلغ في المبيعات حتى لا يُحسب مرتين.</small></div>
+  <div class="card"><h2>الطلبيات</h2>${ls.map(x=>{const left=x.total-x.paid;return `<div class="row"><span><b>${esc(x.item)}</b><br>قبضت ${money(x.paid)} من ${money(x.total)}<br><small>${left>0?'الباقي '+money(left):'خالص'} · ${when(x.created_at)}</small></span><button class="bad rmc" data-id="${x.id}">حذف</button></div>${left>0?`<div style="display:flex;gap:6px"><input inputmode="decimal" id="c-${x.id}" placeholder="دفعة جديدة"><button class="cpay" data-id="${x.id}" style="width:35%">قبض</button></div>`:''}`}).join('')||'<small>لا توجد طلبيات</small>'}</div>`;
+  click('#cadd',async()=>{const item=$('#ci').value.trim(),total=num($('#ct').value),paid=$('#cp').value.trim()?num($('#cp').value):0;
+    if(!item)throw Error('اكتب الزبون وماذا طلب');if(!total)throw Error('أدخل المبلغ الكلي');
+    if(paid>total)throw Error('المقبوض أكبر من المبلغ الكلي');
+    await post('commandes',{item,total,paid});say('تم التسجيل');await render()});
+  each('.cpay',async id=>{const x=ls.find(y=>y.id===id),amount=num($('#c-'+id).value),left=x.total-x.paid;
+    if(!amount)throw Error('أدخل المبلغ');
+    if(amount>left)throw Error('الباقي '+money(left)+' فقط');
+    if(!confirm('قبض '+money(amount)+' — '+x.item+'؟'))return;
+    // لا يضيف إلا إذا لم يتغير المدفوع من جهاز آخر
+    const d=await api('commandes?id=eq.'+id+'&paid=eq.'+x.paid+'&deleted_at=is.null',{method:'PATCH',body:{paid:Number(x.paid)+amount},prefer:'return=representation'});
+    if(d.length)say('تم القبض');else say('لم يُسجل القبض، راجع الطلبية وحاول من جديد',true);
+    await render()});
+  each('.rmc',async id=>{if(!confirm('حذف هذه الطلبية؟ يُنقص المقبوض من الصافي، ولا يمكن استرجاعها من البرنامج.'))return;
+    await api('commandes?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
+},
 async fix(m){
-  const [[nt],ls,dl,sd]=await Promise.all([rpc('net_totals',{}),allRows(FIX),depRows(),supData()]);
+  const [[nt],ls,dl,sd,cmds]=await Promise.all([rpc('net_totals',{}),allRows(FIX),depRows(),supData(),allRows(CMD)]);
   const supPaid=sd.rows.filter(x=>x.kind==='pay').reduce((n,x)=>n+Number(x.amount),0);
   const done=ls.reduce((n,x)=>n+Number(x.amount),0),short=Math.max(0,done-nt.net),left=Math.max(0,-nt.net);
   const line=(a,v,c)=>`<div class="row"><span>${a}</span><b${c?` style="color:${c}"`:''}><bdi dir="ltr">${money(v)}</bdi></b></div>`;
   m.innerHTML=`<div class="card"><h2>النقص</h2>${line('النقص قبل العلاج',short,short?'#c62828':'')}${line('عولج منه',done,done?'#1b7f4d':'')}${line('الباقي بلا علاج',left,left?'#c62828':'#1b7f4d')}</div>
-  <div class="card"><h2>من أين جاء</h2>${line('المشتريات (المدفوعة)',nt.purchases-supPaid)}${supPaid?line('سداد ديون المحل',supPaid):''}${line('المصاريف',nt.expenses)}<h2 style="margin-top:10px">ما دخل</h2>${line('رأس المال',nt.capital)}${line('المبيعات المقبوضة',nt.sales)}${line('ديون مسددة',nt.payments)}${line('الإيداع',sumDep(dl))}${Number(nt.cash_diff)?line('زيادة أو نقص الصندوق',nt.cash_diff):''}</div>
+  <div class="card"><h2>من أين جاء</h2>${line('المشتريات (المدفوعة)',nt.purchases-supPaid)}${supPaid?line('سداد ديون المحل',supPaid):''}${line('المصاريف',nt.expenses)}<h2 style="margin-top:10px">ما دخل</h2>${line('رأس المال',nt.capital)}${line('المبيعات المقبوضة',nt.sales)}${line('ديون مسددة',nt.payments)}${line('الإيداع',sumDep(dl))}${cmds.length?line('كماند (المقبوض)',sumPaid(cmds)):''}${Number(nt.cash_diff)?line('زيادة أو نقص الصندوق',nt.cash_diff):''}</div>
   ${left?`<div class="card"><h2>علاج من مالي الخاص</h2><small>سجّل هنا فقط مالاً دفعته فعلاً من عندك. لا يُحذف شيء، ولا يتغير الصندوق ولا المخزون.</small><input id="fa" inputmode="decimal" placeholder="المبلغ" value="${left}"><input id="fr" placeholder="ملاحظة (اختياري)"><button id="fplus">سجّل العلاج</button><small>إن كان المال لشخص آخر فسجّله في الإيداع باسمه، وإن كان من بيع فسجّل البيع.</small></div>`:''}
   <div class="card"><h2>سجل العلاج</h2>${ls.map(x=>`<div class="row"><span>${esc(x.reason)}<br><small>${when(x.created_at)}</small></span><b><bdi dir="ltr">${money(x.amount)}</bdi></b><button class="bad rmf" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا يوجد</small>'}</div>`;
   if(left)click('#fplus',async()=>{const amount=num($('#fa').value),note=$('#fr').value.trim();
