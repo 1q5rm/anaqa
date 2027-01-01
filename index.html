@@ -81,7 +81,7 @@ body:has(.book) main,body:has(.gal) main{padding:0 0 16px}
 .n{position:absolute;top:4px;left:4px;min-width:22px;padding:0 6px;border-radius:11px;background:var(--c);color:#06110d;font-size:12px;line-height:22px}
 .n:empty{display:none}
 .go{--c:#f1d488}
-.go[data-id=sales]{--c:#2ee59d}.go[data-id=exp]{--c:#ff5c6c}.go[data-id=debts]{--c:#ffb020}.go[data-id=in]{--c:#38bdf8}.go[data-id=out]{--c:#ff7ac8}.go[data-id=ret]{--c:#ff8a3d}.go[data-id=cash]{--c:#ffe14d}.go[data-id=profit]{--c:#a3e635}.go[data-id=stock]{--c:#a78bfa}.go[data-id=notes]{--c:#5eead4}.go[data-id=trash]{--c:#cbd5e1}.go[data-id=rep]{--c:#7c9cff}.go[data-id=gal]{--c:#f9a8d4}
+.go[data-id=sales]{--c:#2ee59d}.go[data-id=exp]{--c:#ff5c6c}.go[data-id=debts]{--c:#ffb020}.go[data-id=in]{--c:#38bdf8}.go[data-id=out]{--c:#ff7ac8}.go[data-id=ret]{--c:#ff8a3d}.go[data-id=cash]{--c:#ffe14d}.go[data-id=profit]{--c:#a3e635}.go[data-id=stock]{--c:#a78bfa}.go[data-id=notes]{--c:#5eead4}.go[data-id=trash]{--c:#cbd5e1}.go[data-id=rep]{--c:#7c9cff}.go[data-id=gal]{--c:#f9a8d4}.go[data-id=dep]{--c:#22d3ee}
 .total{text-align:center;background:#06211a;border:2px solid #d4a94a;border-radius:16px;padding:8px;margin-bottom:8px;color:#f1d488}
 .total span{display:block}
 .total b{display:block;font-size:28px}
@@ -259,7 +259,7 @@ queue.set(queue.get().map(x=>x.state==='sending'?{...x,state:'check',err:'أُغ
 async function warm(){
   if(!navigator.onLine)return;
   const mgr=me.role==='manager';
-  const paths=['products?select=*&deleted_at=is.null&order=name','products?select=id,name,quantity,sale_price,image_path&deleted_at=is.null&order=name','customers?select=id,name&deleted_at=is.null&order=name','customers?select=*&order=name',...(mgr?['product_costs?select=*','purchases?select=*,products(name)&deleted_at=is.null&order=created_at.desc&limit=100','expenses?select=*&deleted_at=is.null&order=created_at.desc&limit=50']:[])];
+  const paths=['products?select=*&deleted_at=is.null&order=name','products?select=id,name,quantity,sale_price,image_path&deleted_at=is.null&order=name','customers?select=id,name&deleted_at=is.null&order=name','customers?select=*&order=name',...(mgr?[DEP+'&limit=1000&offset=0','product_costs?select=*','purchases?select=*,products(name)&deleted_at=is.null&order=created_at.desc&limit=100','expenses?select=*&deleted_at=is.null&order=created_at.desc&limit=50']:[])];
   for(const path of paths)try{const d=await api(path);if(path.startsWith('products'))d.forEach(p=>p.image_path&&fetch(URL_+'/storage/v1/object/public/product-images/'+encodeURIComponent(p.image_path),{mode:'no-cors'}).catch(()=>{}))}catch{}
 }
 let warmed=false;
@@ -288,7 +288,7 @@ async function render(){
   try{
     if(!me){me=(await api('profiles?select=role,full_name&id=eq.'+session.uid))[0];if(!me){say('هذا الحساب ليس له صلاحية',true);return logout()}if(me.role!=='manager'){logout();say('هذا حساب العامل: لا يمكنه دخول نسخة المدير',true);return}}
     const mgr=me.role==='manager';
-    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['people'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['gal']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
+    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['people'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['dep'],['gal']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
     nav.hidden=mgr;$('#back').hidden=!mgr||tab==='home';document.body.style.paddingBottom=mgr?'20px':'';
     if(!tabs.some(([k])=>k===tab))tab=tabs[0][0];
     nav.innerHTML=tabs.map(([k,n])=>`<button data-t="${k}" class="${k===tab?'on':''}">${n}</button>`).join('');
@@ -314,7 +314,7 @@ async function allRows(path,get=api){
   for(;;){const page=await get(path+'&limit=1000&offset='+out.length);if(!page.length)return out;out.push(...page)}
 }
 // النسخة الاحتياطية: من الخادم مباشرة (لا من النسخة المحفوظة) مع ما لم يُرسل بعد
-const TABLES={products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
+const TABLES={deposits:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
 async function makeBackup(){
   const data={app:'محل الأناقة',created_at:new Date().toISOString(),tables:{},unsent:queue.get()};
   for(const [t,k] of Object.entries(TABLES))data.tables[t]=await allRows(t+'?select=*&order='+k,send);
@@ -332,9 +332,13 @@ async function cashNow(c){
   const mv=await allRows('cash_moves?select=amount&order=id&at=gte.'+encodeURIComponent(c.opened_at));
   return mv.reduce((n,x)=>n+Number(x.amount),Number(c.opening_balance));
 }
+// ---- الإيداع: المبلغ الموجب إيداع والسالب سحب ----
+const DEP='deposits?select=*&deleted_at=is.null&order=created_at.desc,id';
+const depRows=()=>allRows(DEP);
+const sumDep=l=>l.reduce((n,x)=>n+Number(x.amount),0);
 // أعداد الأقسام من قاعدة البيانات
 async function loadCounts(){
-  try{const c=await rpc('section_counts',{});document.querySelectorAll('[data-count]').forEach(e=>e.textContent=c[e.dataset.count]??'')}catch{}
+  try{const c=await rpc('section_counts',{});c.dep=(await depRows()).length;document.querySelectorAll('[data-count]').forEach(e=>e.textContent=c[e.dataset.count]??'')}catch{}
 }
 // تحديث الأعداد إذا تغيرت البيانات من جهاز آخر
 setInterval(()=>{if(session&&tab==='home'&&!document.hidden)loadCounts()},15000);
@@ -496,11 +500,12 @@ async home(m){
   const box=await cashNow(sess[0]);
   const debt=bal.reduce((a,b)=>a+Number(b),0);
   const [nt]=await rpc('net_totals',{});
+  const deposits=sumDep(await depRows()); // منفصلة: لا تدخل الصندوق ولا الصافي
   const stats=[['مبيعات اليوم',r.sales_total,'sales'],['المصاريف',r.expenses_total,'exp'],['الديون',bal.reduce((a,b)=>a+Number(b),0),'debts'],['الصندوق',box,'cash']];
-  const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير']];
-  const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️'};
+  const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع']];
+  const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
-  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±']].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small></div>`).join('')}</div>
+  <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases,'−'],['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'']].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small></div>`).join('')}</div>
   <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
@@ -578,6 +583,26 @@ async rep(m){
     if(!(f<=t))throw Error('اختر تاريخين صحيحين');t.setDate(t.getDate()+1);
     $('#res').innerHTML=rep('النتيجة',await rpc('profit_report',{p_from:f.toISOString(),p_to:t.toISOString()}))});
   click('#lg',async()=>{tab='log';await render()});
+},
+async dep(m){
+  const ls=await depRows();
+  const who={};ls.forEach(x=>who[x.name]=(who[x.name]||0)+Number(x.amount));
+  m.innerHTML=`<div class="card" style="text-align:center"><small>رصيد الإيداع (لا يدخل الصندوق)</small><h2 style="font-size:30px;margin:6px 0">${money(sumDep(ls))}</h2></div>
+  <div class="card"><h2>عملية جديدة</h2><input id="dn" list="depn" placeholder="اسم صاحب الوديعة (اختياري)" autocomplete="off"><datalist id="depn">${Object.keys(who).filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="المبلغ"><input id="dt" placeholder="ملاحظة (اختياري)"><button id="din">إيداع</button><button id="dout" class="alt">سحب وديعة</button></div>
+  ${Object.keys(who).length?`<div class="card"><h2>أرصدة أصحاب الودائع</h2>${Object.entries(who).map(([n,v])=>`<div class="row"><span>${esc(n||'بلا اسم')}</span><b>${money(v)}</b></div>`).join('')}</div>`:''}
+  <div class="card"><h2>العمليات</h2>${ls.map(x=>`<div class="row"><span>${x.amount>0?'إيداع':'سحب'} · ${esc(x.name||'بلا اسم')}<br><small>${when(x.created_at)} ${esc(x.note)}</small></span><b>${money(Math.abs(x.amount))}</b><button class="bad rmd" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا توجد ودائع</small>'}</div>`;
+  const add=sign=>async()=>{
+    const name=$('#dn').value.trim().replace(/\s+/g,' '),amount=num($('#da').value);
+    if(!amount)throw Error('أدخل المبلغ');
+    // الرصيد من الخادم، لا من النسخة المحفوظة
+    if(sign<0){const have=sumDep((await allRows(DEP,send)).filter(x=>x.name===name));if(amount>have)throw Error('رصيد '+(name||'بلا اسم')+' هو '+money(have)+' فقط')}
+    if(!confirm((sign>0?'إيداع ':'سحب ')+money(amount)+(name?' — '+name:'')+'؟'))return;
+    await post('deposits',{name,amount:sign*amount,note:$('#dt').value.trim()||null});say('تم التسجيل');await render()};
+  click('#din',add(1));click('#dout',add(-1));
+  each('.rmd',async id=>{const x=ls.find(y=>y.id===id);
+    if(who[x.name]-Number(x.amount)<0)throw Error('احذف عملية السحب أولاً');
+    if(!confirm('حذف هذه العملية؟ لا يمكن استرجاعها من البرنامج.'))return;
+    await api('deposits?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async notes(m){
   const ls=await api('notes?select=*&order=created_at.desc');
