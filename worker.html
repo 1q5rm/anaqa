@@ -93,7 +93,10 @@ const mine=()=>queue().filter(x=>x.uid===uid());
 const data=()=>load('anaqaw_data_'+uid(),{products:[],day:null,me:null});
 const notes=()=>load('anaqaw_notes_'+uid(),[]);
 const pid=()=>crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
-const img=p=>p.image_path?`<img loading="lazy" alt="" src="${URL_}/storage/v1/object/public/product-images/${encodeURIComponent(p.image_path)}">`:'<div class="noshot">بلا صورة</div>';
+const imgSrc=n=>URL_+'/storage/v1/object/public/product-images/'+encodeURIComponent(n);
+const img=p=>p.image_path?`<img loading="lazy" alt="" data-all="${[p.image_path,p.image2,p.image3].filter(Boolean).map(imgSrc).join('|')}" src="${imgSrc(p.image_path)}">`:'<div class="noshot">بلا صورة</div>';
+// الضغط على صورة في المعرض ينتقل إلى الصورة التالية
+document.addEventListener('click',e=>{const i=e.target.closest('.galview img[data-all]');if(!i)return;const l=i.dataset.all.split('|');i.src=l[(l.indexOf(i.src)+1)%l.length]});
 const today=()=>new Date().toISOString().slice(0,10); // توقيت نواكشوط = UTC
 // الكمية الظاهرة = آخر كمية من المدير ناقص ما لم يُرسل بعد
 const items=d=>d.items||[d];
@@ -116,7 +119,7 @@ async function refresh(){
   if(!me){session=null;localStorage.removeItem(SKEY);render();throw Error('هذا الحساب لم يفعّله المدير بعد')}
   const [products,day]=await Promise.all([rpc('worker_products'),rpc('worker_day')]);
   save('anaqaw_data_'+uid(),{me,products,day});
-  products.forEach(p=>p.image_path&&fetch(URL_+'/storage/v1/object/public/product-images/'+encodeURIComponent(p.image_path),{mode:'no-cors'}).catch(()=>{}));
+  products.forEach(p=>[p.image_path,p.image2,p.image3].filter(Boolean).forEach(n=>fetch(imgSrc(n),{mode:'no-cors'}).catch(()=>{})));
 }
 // كل عملية تُحفظ في الهاتف أولاً ثم تُرسل، ورقمها الفريد يمنع تكرارها
 async function sync(){
@@ -172,7 +175,7 @@ function checkout(){
 }
 const views={
   sell(d){return cartCard()+`<div class="card"><h2>${cart().length?'أضف صنفاً آخر':'اختر القطعة التي بعتها'}</h2><input id="q" placeholder="بحث بالاسم"></div><div class="gal">${d.products.filter(p=>free(p)>0).map(p=>`<button class="cell pick" data-id="${p.id}">${img(p)}<span>${esc(p.name)}</span><b>${free(p)}</b></button>`).join('')}</div>`},
-  gal(d){return `<div class="card"><h2>المعرض (للمشاهدة فقط)</h2></div><div class="gal">${d.products.filter(p=>!isKhant(p.name)).map(p=>`<div class="cell">${img(p)}<span>${esc(p.name)}</span><b>${left(p)}</b></div>`).join('')}</div>`},
+  gal(d){return `<div class="card"><h2>المعرض (للمشاهدة فقط)</h2><small>اضغط على الصورة لترى باقي الصور.</small></div><div class="gal galview">${d.products.filter(p=>!isKhant(p.name)).map(p=>`<div class="cell">${img(p)}<span>${esc(p.name)}</span><b>${left(p)}</b></div>`).join('')}</div>`},
   exp(d){
     const day=d.day||{allowance:1500,today:0,month:0},now=today();
     const waiting=mine().filter(x=>x.kind==='expense');
