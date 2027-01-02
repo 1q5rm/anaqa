@@ -207,13 +207,76 @@ function floatBtn(show){
   }
   b.hidden=!show;
 }
+
+// ---- أقفال الخانات ----
+// كلمة المرور تُفحص في الخادم (مشفرة). ودون إنترنت تُفحص من بصمة مشفرة حُفظت بعد فتح ناجح في هذا الهاتف
+const LK='anaqaw_lock_';
+const lkLoad=(k,d)=>{try{return JSON.parse(localStorage.getItem(LK+k))??d}catch{return d}};
+const lkSave=(k,v)=>{try{localStorage.setItem(LK+k,JSON.stringify(v))}catch{}};
+let lockCfg=lkLoad('cfg',null),lockSeen=0,lastTouch=Date.now(),hiddenAt=0;
+const openLocks=new Set();
+const locked=k=>!!lockCfg?.sections?.[k]&&!openLocks.has(k);
+async function lockFetch(){
+  lockSeen=Date.now();
+  try{const c=await lockCall('lock_config',{}),changed=JSON.stringify(c)!==JSON.stringify(lockCfg);lockCfg=c;lkSave('cfg',c);return changed}catch{return false}
+}
+async function lockSync(){
+  if(!navigator.onLine)return;
+  if(!lockCfg){if(Date.now()-lockSeen>20000&&await lockFetch())render();return}
+  if(Date.now()-lockSeen>20000)lockFetch().then(changed=>{if(changed)render()});
+}
+async function lockPrint(pw,salt){
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode(salt),iterations:150000},key,256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+const waitText=s=>'محاولات خاطئة كثيرة: انتظر '+Math.ceil(s/60)+' دقيقة';
+async function lockVerify(k,pw){
+  try{
+    if(!navigator.onLine)throw new TypeError('offline');
+    const r=await lockCall('lock_open',{p_section:k,p_password:pw});
+    if(!r.ok)throw Error(r.wait?waitText(r.wait):'كلمة المرور غير صحيحة');
+    const salt=crypto.randomUUID();
+    lkSave(r.master?'m':'v_'+k,{salt,hash:await lockPrint(pw,salt),ver:lockCfg?.sections?.[k]});
+  }catch(e){
+    if(!(e instanceof TypeError||e.name==='TimeoutError'||e.name==='AbortError'))throw e;
+    const bad=lkLoad('bad',{n:0,at:0});
+    if(bad.n>=5&&Date.now()-bad.at<300000)throw Error(waitText((300000-(Date.now()-bad.at))/1000));
+    const s=lkLoad('v_'+k,null),mm=lkLoad('m',null),ok=async v=>v&&await lockPrint(pw,v.salt)===v.hash;
+    const own=s&&s.ver===lockCfg?.sections?.[k]?s:null;
+    if(!own&&!mm)throw Error('دون إنترنت: لم تُفتح هذه الخانة بعد في هذا الهاتف. اتصل وافتحها مرة');
+    if(!(await ok(own)||await ok(mm))){lkSave('bad',{n:bad.n>=5?1:bad.n+1,at:Date.now()});throw Error('كلمة المرور غير صحيحة')}
+    lkSave('bad',{n:0,at:0});
+  }
+}
+function lockGate(m,k,name){
+  m.innerHTML=`<form class="card" id="lockf" autocomplete="off"><div style="font-size:52px;text-align:center">🔒</div><h2 style="text-align:center">${name}</h2><p style="text-align:center">مقفلة: اكتب كلمة المرور</p><input id="lockp" type="password" placeholder="كلمة المرور" autocomplete="new-password"><button id="lockgo">فتح</button></form>`;
+  $('#lockf').onsubmit=e=>{e.preventDefault();run($('#lockgo'),async()=>{const pw=$('#lockp').value;if(!pw)throw Error('اكتب كلمة المرور');await lockVerify(k,pw);openLocks.add(k);lastTouch=Date.now();await render()})};
+}
+function lockButton(){
+  let b=$('#lockb');
+  if(!b){b=document.createElement('button');b.id='lockb';b.type='button';b.className='alt';b.textContent='🔒 قفل';b.style.cssText='width:auto;margin:0;padding:6px 10px';b.onclick=()=>lockAll();$('#out').before(b)}
+  b.hidden=!session||!openLocks.size;
+}
+function lockAll(){if(!openLocks.size)return;openLocks.clear();lockReset();$('#ask')?.remove();render()}
+['pointerdown','keydown','input','touchstart'].forEach(t=>addEventListener(t,()=>{if(openLocks.size&&Date.now()-lastTouch>(lockCfg?.idle||5)*60000)lockAll();lastTouch=Date.now()},{capture:true,passive:true}));
+setInterval(()=>{if(openLocks.size&&Date.now()-lastTouch>(lockCfg?.idle||5)*60000)lockAll()},5000);
+// الخروج من التطبيق أكثر من دقيقة يقفل الخانات (الدقيقة تكفي لالتقاط صورة)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else if(hiddenAt&&Date.now()-hiddenAt>60000)lockAll()});
+const lockCall=(f,body)=>rpc(f,body);
+const WNAMES={w_app:'البرنامج',w_sell:'خانة البيع',w_gal:'خانة المعرض',w_exp:'خانة مصروفي'};
+const lockReset=()=>{};
 function render(){
-  floatBtn(!!session&&tab==='sell');
+  const need=!session?null:locked('w_app')?'w_app':locked('w_'+tab)?'w_'+tab:null;
+  for(const k of [...openLocks])if(k!=='w_app'&&k!=='w_'+tab)openLocks.delete(k);
+  lockButton();if(session)lockSync();
+  floatBtn(!!session&&tab==='sell'&&!need);
   status();$('#out').hidden=$('#nav').hidden=!session;$('#ask')?.remove();
   if(!session)return loginForm('دخول العامل',async()=>{await refresh();render();sync()});
   const d=data(),nav=$('#nav');
   nav.innerHTML=[['sell','البيع'],['gal','المعرض'],['exp','مصروفي']].map(([k,n])=>`<button data-t="${k}" class="${k===tab?'on':''}">${n}</button>`).join('');
   nav.querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+  if(need){if(need==='w_app')nav.hidden=true;return lockGate($('#main'),need,WNAMES[need])}
   const ns=notes();
   $('#main').innerHTML=(d.me?'':'<div class="card">افتح الإنترنت مرة واحدة لتحميل المعرض.</div>')+(ns.length?`<div class="card"><h2>بانتظار مراجعة المدير</h2>${ns.map(n=>`<div class="row"><span>${esc(n.label)}<br><small>${esc(n.reason)} · ${when(n.at)}</small></span></div>`).join('')}<button class="alt" id="seen">فهمت</button></div>`:'')+views[tab](d);
   if($('#seen'))$('#seen').onclick=()=>{save('anaqaw_notes_'+uid(),[]);render()};
@@ -234,7 +297,7 @@ function render(){
 $('#out').onclick=()=>{
   if(mine().length)return say('لا يمكن الخروج: توجد عمليات لم تُرسل بعد',true);
   if(!navigator.onLine&&!confirm('لن تستطيع الدخول من جديد دون إنترنت. تخرج؟'))return;
-  session=null;localStorage.removeItem(SKEY);render();
+  openLocks.clear();session=null;localStorage.removeItem(SKEY);render();
 };
 addEventListener('online',sync);addEventListener('offline',status);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
