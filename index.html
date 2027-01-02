@@ -354,7 +354,7 @@ const appName=id=>APPS.find(a=>a[0]===id)?.[1]||'';
 const logo=id=>`<i class="wl" style="background-position:${APPS.findIndex(a=>a[0]===id)*10}% 0"></i>`;
 // منتج يبدأ اسمه بكلمة «خنط»: لا يظهر في المعرض، ويُقاس بالمتر
 const isKhant=n=>/^\s*خنط(\s|$)/.test(n||'');
-const TABLES={vault_log:'id',cmd_withdrawals:'id',audit_findings:'key',wallet_moves:'id',adjustments:'id',deposits:'id',supplier_debts:'id',commandes:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
+const TABLES={cmd_receipts:'id',wallet_adjust:'id',vault_log:'id',cmd_withdrawals:'id',audit_findings:'key',wallet_moves:'id',adjustments:'id',deposits:'id',supplier_debts:'id',commandes:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
 async function makeBackup(){
   const data={app:'محل الأناقة',created_at:new Date().toISOString(),tables:{},unsent:queue.get()};
   for(const [t,k] of Object.entries(TABLES))data.tables[t]=await allRows(t+'?select=*&order='+k,send);
@@ -373,7 +373,8 @@ async function cashNow(c){
   return mv.reduce((n,x)=>n+Number(x.amount),Number(c.opening_balance));
 }
 // ---- الإيداع: المبلغ الموجب إيداع والسالب سحب ----
-const DEP='deposits?select=*&deleted_at=is.null&order=created_at.desc,id';
+const DEP='deposits?select=*&kind=eq.normal&deleted_at=is.null&order=created_at.desc,id';
+const DEPOLD='deposits?select=*&kind=eq.old&deleted_at=is.null&order=created_at.desc,id';
 const depRows=()=>allRows(DEP);
 const sumDep=l=>l.reduce((n,x)=>n+Number(x.amount),0);
 // ---- ديون على المحل: شراء على الدين (من الوارد) + ديون قديمة − السداد ----
@@ -420,7 +421,7 @@ async function netTrace(){
     q('commandes','*'),
     q('sales','id,total,payment_method,created_at','payment_method=neq.credit&cancelled_at=is.null'),
     q('customer_payments','id,amount,method,created_at'),
-    q('deposits','id,amount,name,created_at'),
+    q('deposits','id,amount,name,created_at','kind=eq.normal&deleted_at=is.null'),
     q('adjustments','id,amount,reason,created_at'),
     q('cmd_withdrawals','id,amount,reason,created_at'),
     allRows('cash_sessions?select=*&deleted_at=is.null&order=opened_at,id')]);
@@ -471,15 +472,16 @@ function sourceCard(t,net){
 // ---- خزينة الإيداع والكماند: نسخة متابعة من الحركة، لا تضيف شيئاً إلى الصافي ----
 let vf={from:'',to:'',type:''};
 async function vaultBox(){
-  const [log,deps]=await Promise.all([allRows('vault_log?select=*&order=id'),depRows()]);
+  const [log,deps,olds,sd]=await Promise.all([allRows('vault_log?select=*&order=id'),depRows(),allRows(DEPOLD),supData()]);
   const sum=l=>l.reduce((n,x)=>n+Number(x.amount),0);
-  const dep=sum(log.filter(x=>x.source==='dep')),cmd=sum(log.filter(x=>x.source==='cmd'));
+  const dep=sum(log.filter(x=>x.source==='dep')),cmd=sum(log.filter(x=>x.source==='cmd')),old=sum(log.filter(x=>x.source==='old'));
+  const whoOld={};olds.forEach(x=>whoOld[x.name]=(whoOld[x.name]||0)+Number(x.amount));
   const who={};deps.forEach(x=>who[x.name]=(who[x.name]||0)+Number(x.amount));
   const line=(a,v)=>`<div class="row"><span>${a}</span><b><bdi dir="ltr">${money(v)}</bdi></b></div>`;
-  const TYPE={'dep+':'داخل من الإيداع','cmd+':'داخل من الكماند','dep-':'خارج من الإيداع','cmd-':'خارج من الكماند'};
+  const TYPE={'dep+':'داخل من الإيداع','cmd+':'داخل من الكماند','dep-':'خارج من الإيداع','cmd-':'خارج من الكماند','old+':'داخل من الإيداع القديم','old-':'خارج من الإيداع القديم'};
   const key=x=>x.source+(x.amount>0?'+':'-');
-  $('#vault').innerHTML=`<div class="card"><h2>🏦 خزينة الإيداع والكماند</h2>${line('رصيد الإيداع',dep)}${line('رصيد الكماند',cmd)}${line('<b>إجمالي المبالغ المحفوظة</b>',dep+cmd)}<small>متابعة فقط: لا تُضاف إلى الصافي ولا إلى رصيد الفتح والإقفال.</small></div>
-  <div class="card"><h2>سحب من الخزينة</h2><select id="vs"><option value="dep">من الإيداع</option><option value="cmd">من الكماند</option></select><select id="vn">${Object.entries(who).filter(([,v])=>v>0).map(([n,v])=>`<option value="${esc(n)}">${esc(n||'بلا اسم')} — ${money(v)}</option>`).join('')}</select><input id="va" inputmode="decimal" placeholder="المبلغ المسحوب"><input id="vr" placeholder="سبب السحب"><button id="vgo">تسجيل السحب</button></div>
+  $('#vault').innerHTML=`<div class="card"><h2>🏦 خزينة الإيداع والكماند</h2>${line('رصيد الإيداع',dep)}${line('رصيد الكماند',cmd)}${line('رصيد الإيداع القديم',old)}${line('<b>إجمالي المبالغ المحفوظة</b>',dep+cmd+old)}${line('التزام: ديون على المحل (ليست مالاً لك)',sd.total)}<small>متابعة فقط: لا تُضاف إلى الصافي ولا إلى رصيد الفتح والإقفال.</small></div>
+  <div class="card"><h2>سحب من الخزينة</h2><select id="vs"><option value="dep">من الإيداع</option><option value="cmd">من الكماند</option><option value="old">من الإيداع القديم</option></select><select id="vn">${Object.entries(who).filter(([,v])=>v>0).map(([n,v])=>`<option value="${esc(n)}">${esc(n||'بلا اسم')} — ${money(v)}</option>`).join('')}</select><input id="va" inputmode="decimal" placeholder="المبلغ المسحوب"><input id="vr" placeholder="سبب السحب"><button id="vgo">تسجيل السحب</button></div>
   <div class="card"><h2>سجل حركة الصندوق</h2><small>من تاريخ</small><input type="date" id="vfrom" value="${vf.from}"><small>إلى تاريخ</small><input type="date" id="vto" value="${vf.to}"><select id="vt"><option value="">كل العمليات</option>${Object.entries(TYPE).map(([k,n])=>`<option value="${k}"${vf.type===k?' selected':''}>${n}</option>`).join('')}</select><div id="vlist"></div></div>`;
   const draw=()=>{
     vf={from:$('#vfrom').value,to:$('#vto').value,type:$('#vt').value};
@@ -492,15 +494,16 @@ async function vaultBox(){
       (rows.length>200?'<small>تظهر أحدث 200 حركة. اختر فترة أقصر.</small>':'');
   };
   $('#vfrom').onchange=$('#vto').onchange=$('#vt').onchange=draw;draw();
-  const src=()=>$('#vn').hidden=$('#vs').value!=='dep';$('#vs').onchange=src;src();
+  const names=w=>Object.entries(w).filter(([,v])=>v>0).map(([n,v])=>`<option value="${esc(n)}">${esc(n||'بلا اسم')} — ${money(v)}</option>`).join('');
+  const src=()=>{const v=$('#vs').value;$('#vn').hidden=v==='cmd';$('#vn').innerHTML=names(v==='old'?whoOld:who)};$('#vs').onchange=src;src();
   const opId=crypto.randomUUID(); // رقم تعريفي يمنع تسجيل السحب مرتين
   click('#vgo',async()=>{
     const s=$('#vs').value,amount=num($('#va').value),reason=$('#vr').value.trim(),name=$('#vn').value;
     if(!amount)throw Error('أدخل المبلغ');if(!reason)throw Error('اكتب سبب السحب');
-    const have=s==='cmd'?cmd:Math.min(who[name]||0,dep);
+    const have=s==='cmd'?cmd:s==='old'?whoOld[name]||0:Math.min(who[name]||0,dep);
     if(amount>have)throw Error('لا يمكن: المتاح '+money(Math.max(have,0))+' فقط');
-    if(!confirm('سحب '+money(amount)+' من '+(s==='cmd'?'الكماند':'إيداع '+(name||'بلا اسم'))+'؟'))return;
-    await post(s==='cmd'?'cmd_withdrawals':'deposits',s==='cmd'?{id:opId,amount,reason}:{id:opId,name,amount:-amount,note:reason});
+    if(!confirm('سحب '+money(amount)+' من '+(s==='cmd'?'الكماند':(s==='old'?'الإيداع القديم ':'إيداع ')+(name||'بلا اسم'))+'؟'))return;
+    await post(s==='cmd'?'cmd_withdrawals':'deposits',s==='cmd'?{id:opId,amount,reason}:{id:opId,name,amount:-amount,note:reason,...(s==='old'&&{kind:'old'})});
     say('تم السحب');await render()});
 }
 // زر التحويلات: يُسحب بالإصبع ويُحفظ مكانه في هذا الهاتف
@@ -546,6 +549,11 @@ function viewPhotos(p,buy,at=0){
   click('#rmp',async()=>{const col=SLOTS[cur][0];if(!confirm('حذف هذه الصورة؟'))return;await api('products?id=eq.'+p.id,{method:'PATCH',body:{[col]:null}});
     p[col]=null;say('حُذفت الصورة');viewPhotos(p,buy,cur);await render()});
 }
+// مصدر المبلغ المستلم: نقداً، أو تطبيق، أو غير ذلك
+const HOW=p=>`<select id="${p}m"><option value="cash">إيداع نقدي مباشر</option>${APPS.map(([id,n])=>`<option value="${id}">تحويل من ${n}</option>`).join('')}<option value="other">مصدر آخر</option></select><input id="${p}r" placeholder="رقم العملية (اختياري)" autocomplete="off"><label><input type="checkbox" id="${p}v"> تحققتُ من وصول المبلغ</label>`;
+const readHow=p=>{const v=$('#'+p+'m').value,app=appName(v)?v:null;return {method:app?'app':v,pay_app:app,ref:$('#'+p+'r').value.trim()||null,verified:$('#'+p+'v').checked}};
+const howText=x=>(x.pay_app?appName(x.pay_app):x.method==='cash'?'نقداً':x.method==='other'?'مصدر آخر':'')+(x.ref?' · رقم '+esc(x.ref):'')+(x.method?' · '+(x.verified?'متحقق يدوياً':'غير متحقق'):'');
+const APPPAY=id=>`<select id="${id}"><option value="">لا أدفع من تطبيق</option>${APPS.map(([k,n])=>`<option value="${k}">ادفع من ${n}</option>`).join('')}</select>`;
 async function loadCounts(){
   loadAudit();
   try{const c=await rpc('section_counts',{});c.dep=(await depRows()).length;c.sup=Object.values((await supData()).bal).filter(v=>v>0).length;c.cmd=(await allRows(CMD)).filter(x=>Number(x.paid)<Number(x.total)).length;document.querySelectorAll('[data-count]').forEach(e=>e.textContent=c[e.dataset.count]??'')}catch{}
@@ -838,9 +846,9 @@ async dep(m){
   [...ls].sort((x,y)=>x.created_at.localeCompare(y.created_at)).forEach(x=>{const n=x.name,a=Number(x.amount);who[n]=(who[n]||0)+a;if(a>0)gave[n]=(gave[n]||0)+a;else took[n]=(took[n]||0)-a;after[x.id]=who[n]});
   const secs={};spent.forEach(x=>secs[x.sec]=(secs[x.sec]||0)+x.amount);
   m.innerHTML=`<div class="card" style="text-align:center"><small>الودائع المحفوظة لأصحابها</small><h2 style="font-size:30px;margin:6px 0">${money(sumDep(ls))}</h2><div class="row"><span>صُرف منه</span><b>${money(used)}</b></div><div class="row"><span>الباقي</span><b>${money(sumDep(ls)-used)}</b></div></div>
-  <div class="card"><h2>عملية جديدة</h2><input id="dn" list="depn" placeholder="اسم صاحب الوديعة" autocomplete="off"><datalist id="depn">${Object.keys(who).filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="المبلغ"><input id="dt" placeholder="ملاحظة (اختياري)"><button id="din">إيداع</button><button id="dout" class="alt">سحب وديعة</button></div>
+  <div class="card"><h2>عملية جديدة</h2><input id="dn" list="depn" placeholder="اسم صاحب الوديعة" autocomplete="off"><datalist id="depn">${Object.keys(who).filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="da" inputmode="decimal" placeholder="المبلغ"><input id="dt" placeholder="ملاحظة (اختياري)"><small>طريقة الاستلام (وعند السحب: طريقة الدفع)</small>${HOW('d')}<button id="din">إيداع</button><button id="dout" class="alt">سحب وديعة</button></div>
   ${Object.keys(who).length?`<div class="card"><h2>أصحاب الودائع</h2>${Object.entries(who).map(([n,v])=>`<div class="row"><span>${esc(n||'بلا اسم')}<br><small>أودع ${money(gave[n]||0)} · أخذ ${money(took[n]||0)}</small></span><b>له ${money(v)}</b></div>`).join('')}</div>`:''}
-  <div class="card"><h2>الإيداع والسحب</h2>${ls.map(x=>`<div class="row"><span>${x.amount>0?'أودع':'<span style="color:#a32d24">أخذ</span>'} <b>${esc(x.name||'بلا اسم')}</b><br><small>${when(x.created_at)} ${esc(x.note)}</small><br><small>بقي له ${money(after[x.id])}</small></span><b>${money(Math.abs(x.amount))}</b><button class="bad rmd" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا توجد ودائع</small>'}</div>`;
+  <div class="card"><h2>الإيداع والسحب</h2>${ls.map(x=>`<div class="row"><span>${x.amount>0?'أودع':'<span style="color:#a32d24">أخذ</span>'} <b>${esc(x.name||'بلا اسم')}</b><br><small>${when(x.created_at)} ${esc(x.note)}</small><br><small>${howText(x)}</small><br><small>بقي له ${money(after[x.id])}</small></span><b>${money(Math.abs(x.amount))}</b><button class="bad rmd" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا توجد ودائع</small>'}</div>`;
   const add=sign=>async()=>{
     const name=$('#dn').value.trim().replace(/\s+/g,' '),amount=num($('#da').value);
     if(!amount)throw Error('أدخل المبلغ');
@@ -850,9 +858,17 @@ async dep(m){
       const left=sumDep(await allRows(DEP,send))-(await depSpent(send)).reduce((n,x)=>n+x.amount,0);
       if(amount>left)throw Error('الباقي في الإيداع بعد المصروف هو '+money(left)+' فقط')}
     if(!confirm((sign>0?'إيداع ':'سحب ')+money(amount)+(name?' — '+name:'')+'؟'))return;
-    await post('deposits',{name,amount:sign*amount,note:$('#dt').value.trim()||null});say('تم التسجيل');await render()};
+    await post('deposits',{name,amount:sign*amount,note:$('#dt').value.trim()||null,...readHow('d')});say('تم التسجيل');await render()};
   click('#din',add(1));click('#dout',add(-1));
   m.insertAdjacentHTML('beforeend',`<div class="card"><h2>المصروف من الإيداع</h2>${Object.entries(secs).map(([k,v])=>`<div class="row"><span>مجموع ${k}</span><b>${money(v)}</b></div>`).join('')}${spent.map(x=>`<div class="row"><span><b>خانة ${x.sec}</b><br>${esc(x.text)}<br><small>${when(x.at)}</small></span><b>${money(x.amount)}</b></div>`).join('')||'<small>لم يُصرف شيء</small>'}</div>`);
+  const old=await allRows(DEPOLD),today=new Date().toISOString().slice(0,10);
+  m.insertAdjacentHTML('beforeend',`<div class="card"><h2>🗄️ إيداع قديم</h2><div class="row"><span>رصيد الإيداع القديم</span><b>${money(sumDep(old))}</b></div><small>مال كان موجوداً قبل النظام: يُحفظ في الخزينة، ولا يدخل الصافي عند تسجيله ولا عند سحبه.</small><input id="on" placeholder="اسم صاحبه إن وُجد" autocomplete="off"><input id="oa" inputmode="decimal" placeholder="المبلغ"><input id="ot" placeholder="المصدر أو ملاحظة"><small>تاريخ الإيداع</small><input type="date" id="od" value="${today}"><button id="oadd">تسجيل إيداع قديم</button>
+  ${old.map(x=>`<div class="row"><span>${x.amount>0?'أودع':'سحب'} <b>${esc(x.name||'بلا اسم')}</b><br><small>${when(x.created_at)} ${esc(x.note||'')}</small></span><b>${money(Math.abs(x.amount))}</b><button class="bad rmo" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا يوجد. السحب منه من خانة الصندوق.</small>'}</div>`);
+  click('#oadd',async()=>{const amount=num($('#oa').value),name=$('#on').value.trim().replace(/\s+/g,' '),d=$('#od').value;
+    if(!amount)throw Error('أدخل المبلغ');if(!confirm('تسجيل إيداع قديم '+money(amount)+'؟ لن يدخل الصافي.'))return;
+    await post('deposits',{kind:'old',name,amount,note:$('#ot').value.trim()||null,...(d&&d!==today&&{created_at:d+'T12:00:00Z'})});say('تم التسجيل');await render()});
+  each('.rmo',async id=>{if(!confirm('حذف هذه العملية من الإيداع القديم؟'))return;
+    await api('deposits?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
   each('.rmd',async id=>{const x=ls.find(y=>y.id===id);
     if(who[x.name]-Number(x.amount)<0)throw Error('احذف عملية السحب أولاً');
     if(!confirm('حذف هذه العملية؟ لا يمكن استرجاعها من البرنامج.'))return;
@@ -862,43 +878,40 @@ async sup(m){
   const {buys,rows,bal,total}=await supData();
   const names=Object.keys(bal);
   m.innerHTML=`<div class="card" style="text-align:center"><small>مجموع ما على المحل</small><h2 style="font-size:30px;margin:6px 0">${money(total)}</h2></div>
-  <div class="card"><h2>الموردون</h2>${names.map((n,i)=>`<div class="row"><span>${esc(n)}</span><b>${bal[n]<0?'لك عنده ':''}${money(Math.abs(bal[n]))}</b></div>${bal[n]>0?`<div style="display:flex;gap:6px"><input inputmode="decimal" id="s-${i}" placeholder="المبلغ المدفوع"><button class="spay" data-id="${i}" style="width:35%">سداد</button></div>`:''}`).join('')||'<small>لا توجد ديون على المحل</small>'}<small>السداد يُخصم من الصافي الكلي، ولا يمس الصندوق.</small>${DEPBOX('sdep')}</div>
-  <div class="card"><h2>دَين قديم</h2><small>لبضاعة لم تسجلها في الوارد. البضاعة الجديدة سجلها من الوارد واختر «على الدَّين».</small><input id="sn" list="supn" placeholder="اسم المورد" autocomplete="off"><datalist id="supn">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="sa" inputmode="decimal" placeholder="المبلغ"><input id="st" placeholder="ملاحظة (اختياري)"><button id="sadd">إضافة الدين</button></div>
+  <div class="card"><h2>الموردون</h2>${names.map((n,i)=>`<div class="row"><span>${esc(n)}</span><b>${bal[n]<0?'لك عنده ':''}${money(Math.abs(bal[n]))}</b></div>${bal[n]>0?`<div style="display:flex;gap:6px"><input inputmode="decimal" id="s-${i}" placeholder="المبلغ المدفوع"><button class="spay" data-id="${i}" style="width:35%">سداد</button></div>`:''}`).join('')||'<small>لا توجد ديون على المحل</small>'}<small>السداد يُخصم من الصافي الكلي، ولا يمس الصندوق.</small><small>عند الدفع من تطبيق يُخصم من رصيده.</small>${DEPBOX('sdep')}${APPPAY('sapp')}</div>
+  <div class="card"><h2>دَين قديم</h2><small>لبضاعة لم تسجلها في الوارد. البضاعة الجديدة سجلها من الوارد واختر «على الدَّين».</small><input id="sn" list="supn" placeholder="اسم المورد" autocomplete="off"><datalist id="supn">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="sa" inputmode="decimal" placeholder="المبلغ"><input id="st" placeholder="سبب الدين أو ملاحظة"><small>تاريخ الدين</small><input type="date" id="sd" value="${new Date().toISOString().slice(0,10)}"><button id="sadd">إضافة الدين</button></div>
   <div class="card"><h2>العمليات</h2>${[...rows,...buys.map(x=>({...x,kind:'buy',amount:x.quantity*x.unit_cost}))].sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(x=>`<div class="row"><span>${x.kind==='pay'?'سداد':x.kind==='old'?'دَين قديم':'بضاعة: '+esc(x.products?.name)+' × '+x.quantity} · ${esc(x.supplier)}<br><small>${when(x.created_at)} ${esc(x.note)}</small></span><b>${money(x.amount)}</b>${x.kind==='buy'?'':`<button class="bad rms" data-id="${x.id}">حذف</button>`}</div>`).join('')||'<small>لا توجد عمليات</small>'}<small>لحذف شراء على الدين احذفه من الوارد.</small></div>`;
   each('.spay',async i=>{const name=names[i],amount=num($('#s-'+i).value);
     if(!amount)throw Error('أدخل المبلغ');
     const have=(await supData(send)).bal[name]||0;
     if(amount>have)throw Error('الدين المتبقي '+money(Math.max(0,have))+' فقط');
     if(!confirm('سداد '+money(amount)+' إلى '+name+'؟'))return;
-    await post('supplier_debts',{supplier:name,kind:'pay',amount,...($('#sdep').checked&&{from_deposit:true})});say('تم السداد');await render()});
+    await post('supplier_debts',{supplier:name,kind:'pay',amount,...($('#sapp').value?{pay_app:$('#sapp').value}:$('#sdep').checked&&{from_deposit:true})});say('تم السداد');await render()});
   click('#sadd',async()=>{const supplier=$('#sn').value.trim().replace(/\s+/g,' '),amount=num($('#sa').value);
     if(!supplier)throw Error('اكتب اسم المورد');if(!amount)throw Error('أدخل المبلغ');
-    await post('supplier_debts',{supplier,kind:'old',amount,note:$('#st').value.trim()||null});say('تم التسجيل');await render()});
+    const d=$('#sd').value;await post('supplier_debts',{supplier,kind:'old',amount,note:$('#st').value.trim()||null,...(d&&d!==new Date().toISOString().slice(0,10)&&{created_at:d+'T12:00:00Z'})});say('تم التسجيل');await render()});
   each('.rms',async id=>{if(!confirm('حذف هذه العملية؟ لا يمكن استرجاعها من البرنامج.'))return;
     await api('supplier_debts?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async pay(m){
-  const [sales,moves,sess,buys]=await Promise.all([
+  const [rows,sales,sess]=await Promise.all([rpc('wallet_ledger',{}),
     allRows('sales?select=id,total,payment_method,pay_app,pay_ref,created_at&cancelled_at=is.null&payment_method=neq.credit&order=created_at.desc,id'),
-    allRows('wallet_moves?select=*&deleted_at=is.null&order=created_at.desc,id'),
-    api('cash_sessions?select=*&deleted_at=is.null&order=opened_at.desc&limit=1'),
-    allRows('purchases?select=id,quantity,unit_cost,pay_app,created_at,products(name)&pay_app=not.is.null&deleted_at=is.null&order=created_at.desc,id')]);
-  const box=await cashNow(sess[0]);
+    api('cash_sessions?select=*&deleted_at=is.null&order=opened_at.desc&limit=1')]);
+  const [moves,box]=await Promise.all([allRows('wallet_moves?select=*&deleted_at=is.null&order=created_at.desc,id'),cashNow(sess[0])]);
   const today=new Date().toISOString().slice(0,10),month=today.slice(0,7); // توقيت نواكشوط = UTC
-  const sum=(l,k='total')=>l.reduce((n,x)=>n+Number(x[k]),0);
+  const sum=(l,k='amount')=>l.reduce((n,x)=>n+Number(x[k]),0);
   const line=(a,v)=>`<div class="row"><span>${a}</span><b><bdi dir="ltr">${v}</bdi></b></div>`;
+  const of=id=>rows.filter(x=>x.app===id),bal=id=>sum(of(id));
+  const got=l=>sum(l.filter(x=>x.amount>0&&x.type!=='move'&&x.type!=='adj')),spent=l=>-sum(l.filter(x=>x.amount<0&&x.type!=='move'&&x.type!=='adj'));
+  const ops=l=>l.slice(0,200).map(x=>`<div class="row"><span>${appName(x.app)} · ${esc(x.label)}<br><small>${when(x.at)}</small></span><b><bdi dir="ltr" style="color:${x.amount<0?'#c62828':'#1b7f4d'}">${money(x.amount)}</bdi></b></div>`).join('')||'<small>لا توجد عمليات</small>';
   const el=sales.filter(x=>x.payment_method==='transfer'),cash=sales.filter(x=>x.payment_method==='cash');
-  const cost=l=>l.reduce((n,x)=>n+x.quantity*x.unit_cost,0);
-  const bal=id=>sum(el.filter(x=>x.pay_app===id))-sum(moves.filter(x=>x.app===id),'amount')+sum(moves.filter(x=>x.to_app===id),'amount')-cost(buys.filter(x=>x.pay_app===id));
-  const out=moves.filter(x=>!x.to_app); // السحب فقط؛ التحويل بين التطبيقات لا يغير المجموع
-  const ops=l=>l.map(x=>`<div class="row"><span>${appName(x.pay_app)||'تحويل بلا تطبيق'}${x.pay_ref?' · '+esc(x.pay_ref):''}<br><small>${when(x.created_at)}</small></span><b>${money(x.total)}</b></div>`).join('')||'<small>لا توجد عمليات</small>';
   if(!payApp){
-    m.innerHTML=`<div class="card"><h2>التحويلات الإلكترونية</h2>${line('مجموع المستلم في كل التطبيقات',money(sum(el)))}${line('الرصيد المسجل حالياً',money(sum(el)-sum(out,'amount')-cost(buys)))}${line('النقد في الصندوق',money(box))}${line('المبيعات النقدية',money(sum(cash)))}${line('المبيعات الإلكترونية',money(sum(el)))}</div>
+    m.innerHTML=`<div class="card"><h2>التطبيقات المالية</h2>${line('إجمالي المستلم',money(got(rows)))}${line('إجمالي المدفوع والمسحوب',money(spent(rows)))}${line('الرصيد المسجل حالياً',money(sum(rows)))}${line('النقد في الصندوق',money(box))}${line('المبيعات النقدية',money(sum(cash,'total')))}${line('المبيعات الإلكترونية',money(sum(el,'total')))}<small>الأرصدة مسجلة يدوياً، وغير متحققة آلياً من البنوك.</small></div>
     <div class="card"><h2>🔁 تحويل بين التطبيقات</h2><small>من</small><select id="tf">${APPS.filter(([id])=>bal(id)>0).map(([id,n])=>`<option value="${id}">${n} — ${money(bal(id))}</option>`).join('')||'<option value="">لا يوجد رصيد</option>'}</select><small>إلى</small><select id="tt">${APPS.map(([id,n])=>`<option value="${id}">${n} — ${money(bal(id))}</option>`).join('')}</select><input id="ta" inputmode="decimal" placeholder="المبلغ"><button id="tgo">حوّل</button><small>لا يغير الصافي ولا المبيعات ولا الصندوق. نفّذ التحويل في هاتفك أولاً ثم سجله هنا.</small></div>
-    <div class="card"><div class="apps">${APPS.map(([id,n])=>`<button class="pa" data-id="${id}">${logo(id)}${n}<b>${money(bal(id))}</b></button>`).join('')}</div></div>
+    <div class="card"><div class="apps">${APPS.map(([id,n])=>`<button class="pa" data-id="${id}">${logo(id)}${n}<b>${money(bal(id))}</b><small>${of(id)[0]?new Date(of(id)[0].at).toLocaleDateString('en-GB'):'—'}</small></button>`).join('')}</div></div>
     <div class="card"><h2>كشف يومي أو شهري</h2><select id="kind"><option value="d">يوم</option><option value="m">شهر</option></select><input type="date" id="d" value="${today}"><div id="st"></div></div>`;
-    const show=()=>{const v=$('#kind').value==='d'?$('#d').value:$('#d').value.slice(0,7),l=sales.filter(x=>x.created_at.startsWith(v)&&v),e=l.filter(x=>x.payment_method==='transfer');
-      $('#st').innerHTML=line('نقداً',money(sum(l.filter(x=>x.payment_method==='cash'))))+line('إلكتروني',money(sum(e)))+ops(e)};
+    const show=()=>{const v=$('#kind').value==='d'?$('#d').value:$('#d').value.slice(0,7),on=x=>v&&x.startsWith(v),l=rows.filter(x=>on(x.at));
+      $('#st').innerHTML=line('مبيعات نقدية',money(sum(cash.filter(x=>on(x.created_at)),'total')))+line('مبيعات إلكترونية',money(sum(el.filter(x=>on(x.created_at)),'total')))+line('المستلم في التطبيقات',money(got(l)))+line('المدفوع منها',money(spent(l)))+ops(l)};
     $('#kind').onchange=$('#d').onchange=show;show();
     const fill=()=>{const f=$('#tf').value;$('#ta').value=f?bal(f):'';if($('#tt').value===f)$('#tt').value=APPS.find(x=>x[0]!==f)[0]};$('#tf').onchange=fill;fill();
     click('#tgo',async()=>{const app=$('#tf').value,to_app=$('#tt').value,amount=num($('#ta').value);
@@ -909,35 +922,43 @@ async pay(m){
     each('.pa',async id=>{payApp=id;await render()});return;
   }
   backStep=()=>{payApp=null;render()};
-  const l=el.filter(x=>x.pay_app===payApp),mv=moves.filter(x=>x.app===payApp||x.to_app===payApp),t=l.filter(x=>x.created_at.startsWith(today)),mo=l.filter(x=>x.created_at.startsWith(month));
-  m.innerHTML=`<div class="card"><button class="alt" id="all">‹ كل التطبيقات</button><div style="display:flex;gap:10px;align-items:center">${logo(payApp)}<h2>${appName(payApp)}</h2></div>${line('إجمالي المستلم',money(sum(l)))}${line('عدد العمليات',l.length)}${line('المستلم اليوم',money(sum(t)))}${line('المستلم هذا الشهر',money(sum(mo)))}${line('دُفع منه للمشتريات',money(cost(buys.filter(x=>x.pay_app===payApp))))}${line('الرصيد المسجل',money(bal(payApp)))}</div>
-  <div class="card"><h2>تسوية (سحب من رصيد التطبيق)</h2><input id="wa" inputmode="decimal" placeholder="المبلغ"><input id="wn" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="wc"> وضعتُ المبلغ في الصندوق</label><button id="wadd">تسجيل السحب</button><small>السحب يُنقص رصيد التطبيق فقط، ولا يغير الصافي.</small>
+  const l=of(payApp),mv=moves.filter(x=>x.app===payApp||x.to_app===payApp),has=bal(payApp);
+  m.innerHTML=`<div class="card"><button class="alt" id="all">‹ كل التطبيقات</button><div style="display:flex;gap:10px;align-items:center">${logo(payApp)}<h2>${appName(payApp)}</h2></div>${line('الرصيد الحالي',money(has))}${line('إجمالي المستلم',money(got(l)))}${line('إجمالي المدفوع والمسحوب',money(spent(l)))}${line('المستلم اليوم',money(got(l.filter(x=>x.at.startsWith(today)))))}${line('المستلم هذا الشهر',money(got(l.filter(x=>x.at.startsWith(month)))))}${line('عدد العمليات',l.length)}${line('آخر عملية',l[0]?when(l[0].at):'—')}</div>
+  <div class="card"><h2>مطابقة الرصيد</h2><input id="ra" inputmode="decimal" placeholder="الرصيد الظاهر في تطبيقك الآن"><input id="rn" placeholder="سبب الفرق (مطلوب عند التسوية)"><label><input type="checkbox" id="rf"> اعتمد هذا الرصيد (تسوية موثقة)</label><button id="rgo">طابق</button><small>التسوية تغير رصيد التطبيق فقط، ولا تغير الصافي.</small></div>
+  <div class="card"><h2>سحب من رصيد التطبيق</h2><input id="wa" inputmode="decimal" placeholder="المبلغ"><input id="wn" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="wc"> وضعتُ المبلغ في الصندوق</label><button id="wadd">تسجيل السحب</button><small>لا يغير الصافي ولا يُعد دخلاً جديداً.</small>
   ${mv.map(x=>`<div class="row"><span>${money(x.amount)}${x.to_app?' · تحويل من '+appName(x.app)+' إلى '+appName(x.to_app):x.to_cash?' → الصندوق':' · سحب'}<br><small>${x.note?esc(x.note)+' · ':''}${when(x.created_at)}</small></span><button class="bad rmw" data-id="${x.id}">حذف</button></div>`).join('')}</div>
-  <div class="card"><h2>سجل العمليات</h2>${ops(l)}</div>
-  <div class="card"><h2>مشتريات دُفعت من هذا التطبيق</h2>${buys.filter(x=>x.pay_app===payApp).map(x=>`<div class="row"><span>${esc(x.products?.name)} × ${x.quantity}<br><small>${when(x.created_at)}</small></span><b>${money(x.quantity*x.unit_cost)}</b></div>`).join('')||'<small>لا يوجد</small>'}</div>`;
+  <div class="card"><h2>سجل العمليات</h2>${ops(l)}</div>`;
   click('#all',async()=>{payApp=null;await render()});
+  click('#rgo',async()=>{const v=$('#ra').value.trim();if(!v)throw Error('أدخل الرصيد الفعلي');const actual=v==='0'?0:num(v),apply=$('#rf').checked;
+    if(apply&&!confirm('اعتماد '+money(actual)+' رصيداً لتطبيق '+appName(payApp)+'؟'))return;
+    const d=Number(await rpc('wallet_reconcile',{p_app:payApp,p_actual:actual,p_apply:apply,p_note:$('#rn').value}));
+    await render();say(d===0?'الرصيد مطابق':'الفرق '+money(d)+(apply?' — سُوي':''),d!==0&&!apply)});
   click('#wadd',async()=>{const amount=num($('#wa').value);if(!amount)throw Error('أدخل المبلغ');
-    if(amount>bal(payApp))throw Error('الرصيد المسجل '+money(bal(payApp))+' فقط');
+    if(amount>has)throw Error('الرصيد المسجل '+money(has)+' فقط');
     await post('wallet_moves',{app:payApp,amount,to_cash:$('#wc').checked,note:$('#wn').value.trim()||null});say('تم التسجيل');await render()});
-  each('.rmw',async id=>{if(!confirm('حذف هذه التسوية؟'))return;
+  each('.rmw',async id=>{if(!confirm('حذف هذه العملية؟'))return;
     await api('wallet_moves?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async cmd(m){
-  const all=await allRows(CMD),ls=all.filter(x=>x.kind!=='khant'),ks=all.filter(x=>x.kind==='khant');
+  const [all,rec]=await Promise.all([allRows(CMD),allRows('cmd_receipts?select=*&order=created_at,id')]),ls=all.filter(x=>x.kind!=='khant'),ks=all.filter(x=>x.kind==='khant');
   const kt=ks.reduce((n,x)=>n+Number(x.total),0),kp=khantPaid(ks);
   const total=ls.reduce((n,x)=>n+Number(x.total),0),paid=sumPaid(ls);
   m.innerHTML=`<div class="card" style="text-align:center"><small>المقبوض من المبلغ الكلي</small><h2 style="font-size:30px;margin:6px 0">${money(paid)}</h2><div class="row"><span>المبلغ الكلي</span><b>${money(total)}</b></div><div class="row"><span>الباقي</span><b>${money(total-paid)}</b></div></div>
-  <div class="card"><h2>كماند جديد</h2><input id="ci" placeholder="الزبون وماذا طلب"><input id="ct" inputmode="decimal" placeholder="المبلغ الكلي"><input id="cp" inputmode="decimal" placeholder="المبلغ المقبوض"><button id="cadd">حفظ</button><small>المقبوض يُضاف إلى الصافي الكلي، ولا يمس الصندوق. لا تسجل نفس المبلغ في المبيعات حتى لا يُحسب مرتين.</small></div>
-  <div class="card"><h2>الطلبيات</h2>${ls.map(x=>{const left=x.total-x.paid;return `<div class="row"><span><b>${esc(x.item)}</b><br>قبضت ${money(x.paid)} من ${money(x.total)}<br><small>${left>0?'الباقي '+money(left):'خالص'} · ${when(x.created_at)}</small></span><button class="bad rmc" data-id="${x.id}">حذف</button></div>${left>0?`<div style="display:flex;gap:6px"><input inputmode="decimal" id="c-${x.id}" placeholder="دفعة جديدة"><button class="cpay" data-id="${x.id}" style="width:35%">قبض</button></div>`:''}`}).join('')||'<small>لا توجد طلبيات</small>'}</div>
+  <div class="card"><h2>كماند جديد</h2><input id="ci" placeholder="الزبون وماذا طلب"><input id="ct" inputmode="decimal" placeholder="المبلغ الكلي"><input id="cp" inputmode="decimal" placeholder="المبلغ المقبوض"><small>طريقة الاستلام</small>${HOW('n')}<input id="cs" placeholder="اسم المرسل (اختياري)" autocomplete="off"><button id="cadd">حفظ</button><small>المقبوض يُضاف إلى الصافي الكلي، ولا يمس الصندوق. لا تسجل نفس المبلغ في المبيعات حتى لا يُحسب مرتين.</small></div>
+  <div class="card"><h2>الطلبيات</h2>${ls.map(x=>{const left=x.total-x.paid;return `<div class="row"><span><b>${esc(x.item)}</b><br>قبضت ${money(x.paid)} من ${money(x.total)}<br><small>${left>0?'الباقي '+money(left):'خالص'} · ${when(x.created_at)}</small>${rec.filter(r=>r.commande_id===x.id).map(r=>`<br><small>• كماند ${money(r.amount)} · ${howText(r)}${r.sender?' · من '+esc(r.sender):''} · ${when(r.created_at)}</small>`).join('')}</span><button class="bad rmc" data-id="${x.id}">حذف</button></div>${left>0?`<details><summary>قبض دفعة</summary><input inputmode="decimal" id="c-${x.id}" placeholder="دفعة جديدة">${HOW('p'+x.id)}<input id="p${x.id}s" placeholder="اسم المرسل (اختياري)"><button class="cpay" data-id="${x.id}">قبض</button></details>`:''}`}).join('')||'<small>لا توجد طلبيات</small>'}</div>
   <div class="card"><h2>كماند الخنط (من الوارد)</h2><div class="row"><span>المبلغ الكلي</span><b>${money(kt)}</b></div><div class="row"><span>المدفوع (يُنقص من الصافي)</span><b>${money(kp)}</b></div><div class="row"><span>الباقي</span><b>${money(kt-kp)}</b></div>${ks.map(x=>{const left=x.total-x.paid;return `<div class="row"><span><b>${esc(x.item)}</b> — ${x.quantity} m<br>دفعت ${money(x.paid)} من ${money(x.total)}<br><small>${left>0?'الباقي '+money(left):'خالص'} · ${when(x.created_at)}</small></span><button class="bad rmc" data-id="${x.id}">حذف</button></div>${left>0?`<div style="display:flex;gap:6px"><input inputmode="decimal" id="c-${x.id}" placeholder="دفعة جديدة"><button class="cpay" data-id="${x.id}" style="width:35%">دفع</button></div>`:''}`}).join('')||'<small>لا يوجد</small>'}</div>`;
+  const opId=crypto.randomUUID(),payIds={};
   click('#cadd',async()=>{const item=$('#ci').value.trim(),total=num($('#ct').value),paid=$('#cp').value.trim()?num($('#cp').value):0;
     if(!item)throw Error('اكتب الزبون وماذا طلب');if(!total)throw Error('أدخل المبلغ الكلي');
     if(paid>total)throw Error('المقبوض أكبر من المبلغ الكلي');
-    await post('commandes',{item,total,paid});say('تم التسجيل');await render()});
+    const h=readHow('n');
+    await rpc('cmd_new',{p_item:item,p_total:total,p_paid:paid,p_method:h.method,p_app:h.pay_app,p_sender:$('#cs').value,p_ref:h.ref,p_verified:h.verified,p_op:opId});say('تم التسجيل');await render()});
   each('.cpay',async id=>{const x=all.find(y=>y.id===id),k=x.kind==='khant',amount=num($('#c-'+id).value),left=x.total-x.paid;
     if(!amount)throw Error('أدخل المبلغ');
     if(amount>left)throw Error('الباقي '+money(left)+' فقط');
     if(!confirm((k?'دفع ':'قبض ')+money(amount)+' — '+x.item+'؟'))return;
+    if(!k){const h=readHow('p'+id);
+      await rpc('cmd_pay',{p_id:id,p_amount:amount,p_method:h.method,p_app:h.pay_app,p_sender:$('#p'+id+'s').value,p_ref:h.ref,p_verified:h.verified,p_op:payIds[id]??=crypto.randomUUID()});say('تم القبض');return render()}
     // لا يضيف إلا إذا لم يتغير المدفوع من جهاز آخر
     const d=await api('commandes?id=eq.'+id+'&paid=eq.'+x.paid+'&deleted_at=is.null',{method:'PATCH',body:{paid:Number(x.paid)+amount},prefer:'return=representation'});
     if(d.length)say(k?'تم الدفع':'تم القبض');else say('لم تُسجل الدفعة، راجع الطلبية وحاول من جديد',true);
@@ -1108,12 +1129,12 @@ async debts(m){
 },
 async exp(m){
   const es=await api('expenses?select=*&deleted_at=is.null&order=created_at.desc&limit=50');
-  m.innerHTML=`<div class="card"><button id="ppl">👥 استهلاك الأشخاص</button></div><div class="card"><h2>مصروف جديد</h2><input id="cat" placeholder="نوع المصروف (إيجار، كهرباء…)"><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}<button id="addE">تسجيل</button></div>
+  m.innerHTML=`<div class="card"><button id="ppl">👥 استهلاك الأشخاص</button></div><div class="card"><h2>مصروف جديد</h2><input id="cat" placeholder="نوع المصروف (إيجار، كهرباء…)"><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}${APPPAY('eapp')}<button id="addE">تسجيل</button></div>
   <div class="card"><h2>آخر المصاريف</h2>${es.map(e=>`<div class="row"><span>${esc(e.category)}<br><small>${new Date(e.created_at).toLocaleDateString('en-GB')} ${esc(e.note)}</small></span><b>${money(e.amount)}</b><button class="bad del" data-id="${e.id}">حذف</button></div>`).join('')||'<small>لا توجد مصاريف</small>'}</div>`;
   click('#ppl',async()=>{tab='people';await render()});
   each('.del',async id=>{if(!confirm('نقل المصروف إلى السلة؟'))return;await rpc('set_expense_deleted',{p_id:id,p_deleted:true});say('نُقل إلى السلة');await render()});
   click('#addE',async()=>{const category=$('#cat').value.trim();if(!category)throw Error('اكتب نوع المصروف');const amount=num($('#am').value);if(!amount)throw Error('أدخل المبلغ');
-    const later=await submit({kind:'exp',label:'مصروف '+category+' '+money(amount),body:{category,amount,note:$('#nt').value.trim()||null,paid_from_cash:!$('#edep').checked&&$('#ecash').checked,...($('#edep').checked&&{from_deposit:true})}});
+    const later=await submit({kind:'exp',label:'مصروف '+category+' '+money(amount),body:{category,amount,note:$('#nt').value.trim()||null,paid_from_cash:!$('#eapp').value&&!$('#edep').checked&&$('#ecash').checked,...($('#eapp').value?{pay_app:$('#eapp').value}:$('#edep').checked&&{from_deposit:true})}});
     say(later?'حُفظ في الهاتف وسيُرسل عند عودة الإنترنت':'تم التسجيل');await render()});
 },
 async people(m){
@@ -1127,13 +1148,13 @@ async people(m){
   const groups={};es.forEach(e=>(groups[e.person]??=[]).push(e));
   const total=l=>l.reduce((n,e)=>n+Number(e.amount),0);
   m.innerHTML=`<div class="card"><button class="alt" id="toexp">‹ المصاريف</button><h2>استهلاك الأشخاص</h2><small>الشهر</small><input type="month" id="mon" value="${month}"><div class="row"><span>إجمالي الشهر</span><b>${money(total(es))}</b></div></div>
-  <div class="card"><h2>مبلغ جديد (بتاريخ اليوم)</h2><input id="who" list="names" placeholder="اسم الشخص"><datalist id="names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}<button id="addE">تسجيل</button></div>
+  <div class="card"><h2>مبلغ جديد (بتاريخ اليوم)</h2><input id="who" list="names" placeholder="اسم الشخص"><datalist id="names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}${APPPAY('eapp')}<button id="addE">تسجيل</button></div>
   ${Object.entries(groups).sort((a,b)=>total(b[1])-total(a[1])).map(([n,l])=>`<div class="card"><div class="row"><h2 style="margin:0">${esc(n)}</h2><b>${money(total(l))}</b></div>${l.map(e=>`<div class="row"><span class="info">${money(e.amount)}<br><small>${new Date(e.created_at).toLocaleDateString('en-GB')} ${esc(e.note)}</small></span><button class="alt ed" data-id="${e.id}">تعديل</button><button class="bad del" data-id="${e.id}">حذف</button></div>`).join('')}</div>`).join('')||'<div class="card"><small>لا يوجد استهلاك في هذا الشهر</small></div>'}
   ${old.length?`<div class="card"><h2>مصاريف قديمة غير منسوبة لشخص</h2><small>اضغط «شخص» إن كان الاسم لشخص، فتدخل كل مبالغه هنا دون تغييرها</small>${old.map((c,i)=>`<div class="row"><span>${esc(c)}<br><small>كل الشهور: ${money(total(others.filter(e=>!e.person&&e.category===c)))}</small></span><button class="alt asg" data-id="${i}">شخص</button></div>`).join('')}</div>`:''}`;
   click('#toexp',async()=>{tab='exp';await render()});
   $('#mon').onchange=()=>{if($('#mon').value){month=$('#mon').value;render()}};
   click('#addE',async()=>{const name=$('#who').value.trim().replace(/\s+/g,' ');if(!name)throw Error('اكتب اسم الشخص');const amount=num($('#am').value);if(!amount)throw Error('أدخل المبلغ');
-    const later=await submit({kind:'exp',label:'استهلاك '+name+' '+money(amount),body:{category:name,person:name,amount,note:$('#nt').value.trim()||null,paid_from_cash:!$('#edep').checked&&$('#ecash').checked,...($('#edep').checked&&{from_deposit:true})}});
+    const later=await submit({kind:'exp',label:'استهلاك '+name+' '+money(amount),body:{category:name,person:name,amount,note:$('#nt').value.trim()||null,paid_from_cash:!$('#eapp').value&&!$('#edep').checked&&$('#ecash').checked,...($('#eapp').value?{pay_app:$('#eapp').value}:$('#edep').checked&&{from_deposit:true})}});
     month=thisMonth();say(later?'حُفظ في الهاتف وسيُرسل عند عودة الإنترنت':'تم التسجيل');await render()});
   each('.ed',async id=>{const e=es.find(x=>x.id===id);
     document.body.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>تعديل المبلغ</h2><input id="ewho" value="${esc(e.person)}"><input id="eam" inputmode="decimal" value="${esc(e.amount)}"><input id="ent" value="${esc(e.note)}" placeholder="ملاحظة"><button id="ok">حفظ</button><button class="alt" id="no">إلغاء</button></div></div>`);
