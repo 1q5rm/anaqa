@@ -587,9 +587,9 @@ async in(m){
   const cost=Object.fromEntries(costs.map(c=>[c.product_id,c.cost_price]));
   const ks=(await allRows(CMD)).filter(x=>x.kind==='khant');
   m.innerHTML=`<div class="card"><h2>شراء بضاعة</h2><select id="pp"><option value="">اختر المنتج</option>${ps.map(p=>`<option value="${p.id}">${esc(p.name)} — ${p.quantity}</option>`).join('')}</select><small id="lq">الكمية المشتراة</small><div style="display:flex;gap:6px;align-items:center"><b id="m1" hidden>m</b><input id="pq" inputmode="numeric" placeholder="الكمية المشتراة"><b id="m2" hidden>m</b></div><small id="lc">مبلغ الشراء للوحدة</small><input id="pc" inputmode="decimal" placeholder="سعر شراء الوحدة"><div id="gain"><small>مبلغ الربح للوحدة</small><input id="pf" inputmode="decimal" placeholder="مبلغ الربح للوحدة"></div><small id="ls">سعر البيع = الشراء + الربح</small><input id="ps" inputmode="decimal" placeholder="سعر بيع الوحدة"><small id="hint"></small>
-  <div id="extra"><div style="display:flex;gap:6px"><button type="button" class="alt" id="shoot">📷 الكاميرا</button><button type="button" class="alt" id="lib">🖼️ من الصور</button></div><div id="prev"></div><label><input type="checkbox" id="pcash" checked> دُفع من الصندوق</label>${DEPBOX('pdep')}<label><input type="checkbox" id="pdebt"> على الدَّين (لم يُدفع للمورد)</label><input id="psup" placeholder="اسم المورد" autocomplete="off" hidden></div><button id="buy">تسجيل</button></div>
+  <div id="extra"><div style="display:flex;gap:6px"><button type="button" class="alt" id="shoot">📷 الكاميرا</button><button type="button" class="alt" id="lib">🖼️ من الصور</button></div><div id="prev"></div><label><input type="checkbox" id="pcash" checked> دُفع من الصندوق</label>${DEPBOX('pdep')}<label><input type="checkbox" id="pdebt"> على الدَّين (لم يُدفع للمورد)</label><input id="psup" placeholder="اسم المورد" autocomplete="off" hidden><small>أو دُفع بتطبيق إلكتروني</small><div class="apps">${APPS.map(([id,n])=>`<button type="button" class="pa" data-id="${id}">${logo(id)}${n}</button>`).join('')}</div></div><button id="buy">تسجيل</button></div>
   ${ks.length?`<div class="card"><h2>وارد الخنط (في كماند)</h2>${ks.map(x=>`<div class="row"><span>${esc(x.item)} — ${x.quantity} m<br><small>دفعت ${money(x.paid)} · ${when(x.created_at)}</small></span><b>${money(x.total)}</b></div>`).join('')}</div>`:''}
-  <div class="card"><h2>الوارد (بضاعة داخلة)</h2>${ls.map(x=>`<div class="row"><span>${esc(x.products?.name)} × ${x.quantity}<br><small>${when(x.created_at)}</small></span><b>${money(x.quantity*x.unit_cost)}</b><button class="alt ${x.image_path?'see':'addimg'}" data-id="${x.id}" aria-label="${x.image_path?'عرض الصورة':'إضافة صورة'}">${x.image_path?'🖼️':'📷'}</button><button class="bad delp" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا يوجد وارد بعد</small>'}</div>`;
+  <div class="card"><h2>الوارد (بضاعة داخلة)</h2>${ls.map(x=>`<div class="row"><span>${esc(x.products?.name)} × ${x.quantity}<br><small>${x.pay_app?appName(x.pay_app)+' · ':''}${when(x.created_at)}</small></span><b>${money(x.quantity*x.unit_cost)}</b><button class="alt ${x.image_path?'see':'addimg'}" data-id="${x.id}" aria-label="${x.image_path?'عرض الصورة':'إضافة صورة'}">${x.image_path?'🖼️':'📷'}</button><button class="bad delp" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا يوجد وارد بعد</small>'}</div>`;
   // الشراء + الربح = البيع، والتعديل في أي حقل يحدّث الآخر
   const val=id=>{try{return num($(id).value)}catch{return null}};
   const base=()=>val('#pc')??(Number(cost[$('#pp').value])||null);
@@ -607,9 +607,13 @@ async in(m){
     if(k)$('#ps').value=$('#pc').value=''};
   let shot=null;
   const keep=d=>{shot=d;$('#prev').innerHTML=`<img alt="صورة الفاتورة" src="${d}" style="max-width:100%;max-height:180px"><button type="button" class="alt" id="drop">إزالة الصورة</button>`;$('#drop').onclick=()=>{shot=null;$('#prev').innerHTML=''}};
-  const source=e=>{if(e.target.checked)$(e.target.id==='pdep'?'#pdebt':'#pdep').checked=false;
+  let app=null;
+  const paint=()=>document.querySelectorAll('.pa').forEach(b=>b.classList.toggle('on',b.dataset.id===app));
+  const source=e=>{if(e.target.id!=='pcash'||e.target.checked){app=null;paint()}if(e.target.id==='pcash')return;if(e.target.checked)$(e.target.id==='pdep'?'#pdebt':'#pdep').checked=false;
     const d=$('#pdebt').checked,other=d||$('#pdep').checked;$('#psup').hidden=!d;$('#pcash').disabled=other;$('#pcash').checked=!other};
-  $('#pdebt').onchange=$('#pdep').onchange=source;
+  $('#pdebt').onchange=$('#pdep').onchange=$('#pcash').onchange=source;
+  document.querySelectorAll('.pa').forEach(b=>b.onclick=()=>{app=app===b.dataset.id?null:b.dataset.id;
+    $('#pdep').checked=$('#pdebt').checked=false;$('#psup').hidden=true;$('#pcash').disabled=!!app;$('#pcash').checked=!app;paint()});
   $('#shoot').onclick=()=>pickPhoto(true,keep);$('#lib').onclick=()=>pickPhoto(false,keep);
   each('.see',async id=>showPhoto(ls.find(x=>x.id===id).image_path));
   each('.addimg',async id=>pickPhoto(false,async d=>{try{say('جاري رفع الصورة…');await rpc('set_purchase_image',{p_id:id,p_path:await upReceipt(d)});say('حُفظت الصورة');await render()}catch(e){say(e instanceof TypeError?'لا يوجد اتصال بالإنترنت':e.message,true)}}));
@@ -632,7 +636,7 @@ async in(m){
     const unit_cost=num($('#pc').value);if(!price)throw Error('أدخل سعر البيع');
     const debt=$('#pdebt').checked,supplier=$('#psup').value.trim().replace(/\s+/g,' ');
     if(debt&&!supplier)throw Error('اكتب اسم المورد');
-    const later=await submit({kind:'buy',price,image:shot,label:'شراء '+p.name+' × '+quantity,body:{product_id:p.id,quantity,unit_cost,paid_from_cash:!debt&&!$('#pdep').checked&&$('#pcash').checked,...($('#pdep').checked&&{from_deposit:true}),...(debt&&{supplier})}});
+    const later=await submit({kind:'buy',price,image:shot,label:'شراء '+p.name+' × '+quantity,body:{product_id:p.id,quantity,unit_cost,paid_from_cash:!app&&!debt&&!$('#pdep').checked&&$('#pcash').checked,...(app&&{pay_app:app}),...($('#pdep').checked&&{from_deposit:true}),...(debt&&{supplier})}});
     if(later)localQty({[p.id]:{q:quantity,price}});
     say(later?'حُفظ في الهاتف وسيُرسل عند عودة الإنترنت':'تم تسجيل الشراء');await render();
   });
@@ -706,19 +710,21 @@ async sup(m){
     await api('supplier_debts?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async pay(m){
-  const [sales,moves,sess]=await Promise.all([
+  const [sales,moves,sess,buys]=await Promise.all([
     allRows('sales?select=id,total,payment_method,pay_app,pay_ref,created_at&cancelled_at=is.null&payment_method=neq.credit&order=created_at.desc,id'),
     allRows('wallet_moves?select=*&deleted_at=is.null&order=created_at.desc,id'),
-    api('cash_sessions?select=*&deleted_at=is.null&order=opened_at.desc&limit=1')]);
+    api('cash_sessions?select=*&deleted_at=is.null&order=opened_at.desc&limit=1'),
+    allRows('purchases?select=id,quantity,unit_cost,pay_app,created_at,products(name)&pay_app=not.is.null&deleted_at=is.null&order=created_at.desc,id')]);
   const box=await cashNow(sess[0]);
   const today=new Date().toISOString().slice(0,10),month=today.slice(0,7); // توقيت نواكشوط = UTC
   const sum=(l,k='total')=>l.reduce((n,x)=>n+Number(x[k]),0);
   const line=(a,v)=>`<div class="row"><span>${a}</span><b><bdi dir="ltr">${v}</bdi></b></div>`;
   const el=sales.filter(x=>x.payment_method==='transfer'),cash=sales.filter(x=>x.payment_method==='cash');
-  const bal=id=>sum(el.filter(x=>x.pay_app===id))-sum(moves.filter(x=>x.app===id),'amount');
+  const cost=l=>l.reduce((n,x)=>n+x.quantity*x.unit_cost,0);
+  const bal=id=>sum(el.filter(x=>x.pay_app===id))-sum(moves.filter(x=>x.app===id),'amount')-cost(buys.filter(x=>x.pay_app===id));
   const ops=l=>l.map(x=>`<div class="row"><span>${appName(x.pay_app)||'تحويل بلا تطبيق'}${x.pay_ref?' · '+esc(x.pay_ref):''}<br><small>${when(x.created_at)}</small></span><b>${money(x.total)}</b></div>`).join('')||'<small>لا توجد عمليات</small>';
   if(!payApp){
-    m.innerHTML=`<div class="card"><h2>التحويلات الإلكترونية</h2>${line('مجموع المستلم في كل التطبيقات',money(sum(el)))}${line('الرصيد المسجل حالياً',money(sum(el)-sum(moves,'amount')))}${line('النقد في الصندوق',money(box))}${line('المبيعات النقدية',money(sum(cash)))}${line('المبيعات الإلكترونية',money(sum(el)))}</div>
+    m.innerHTML=`<div class="card"><h2>التحويلات الإلكترونية</h2>${line('مجموع المستلم في كل التطبيقات',money(sum(el)))}${line('الرصيد المسجل حالياً',money(sum(el)-sum(moves,'amount')-cost(buys)))}${line('النقد في الصندوق',money(box))}${line('المبيعات النقدية',money(sum(cash)))}${line('المبيعات الإلكترونية',money(sum(el)))}</div>
     <div class="card"><div class="apps">${APPS.map(([id,n])=>`<button class="pa" data-id="${id}">${logo(id)}${n}<b>${money(bal(id))}</b></button>`).join('')}</div></div>
     <div class="card"><h2>كشف يومي أو شهري</h2><select id="kind"><option value="d">يوم</option><option value="m">شهر</option></select><input type="date" id="d" value="${today}"><div id="st"></div></div>`;
     const show=()=>{const v=$('#kind').value==='d'?$('#d').value:$('#d').value.slice(0,7),l=sales.filter(x=>x.created_at.startsWith(v)&&v),e=l.filter(x=>x.payment_method==='transfer');
@@ -727,10 +733,11 @@ async pay(m){
     each('.pa',async id=>{payApp=id;await render()});return;
   }
   const l=el.filter(x=>x.pay_app===payApp),mv=moves.filter(x=>x.app===payApp),t=l.filter(x=>x.created_at.startsWith(today)),mo=l.filter(x=>x.created_at.startsWith(month));
-  m.innerHTML=`<div class="card"><button class="alt" id="all">‹ كل التطبيقات</button><div style="display:flex;gap:10px;align-items:center">${logo(payApp)}<h2>${appName(payApp)}</h2></div>${line('إجمالي المستلم',money(sum(l)))}${line('عدد العمليات',l.length)}${line('المستلم اليوم',money(sum(t)))}${line('المستلم هذا الشهر',money(sum(mo)))}${line('الرصيد المسجل',money(bal(payApp)))}</div>
+  m.innerHTML=`<div class="card"><button class="alt" id="all">‹ كل التطبيقات</button><div style="display:flex;gap:10px;align-items:center">${logo(payApp)}<h2>${appName(payApp)}</h2></div>${line('إجمالي المستلم',money(sum(l)))}${line('عدد العمليات',l.length)}${line('المستلم اليوم',money(sum(t)))}${line('المستلم هذا الشهر',money(sum(mo)))}${line('دُفع منه للمشتريات',money(cost(buys.filter(x=>x.pay_app===payApp))))}${line('الرصيد المسجل',money(bal(payApp)))}</div>
   <div class="card"><h2>تسوية (سحب من رصيد التطبيق)</h2><input id="wa" inputmode="decimal" placeholder="المبلغ"><input id="wn" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="wc"> وضعتُ المبلغ في الصندوق</label><button id="wadd">تسجيل السحب</button><small>السحب يُنقص رصيد التطبيق فقط، ولا يغير الصافي.</small>
   ${mv.map(x=>`<div class="row"><span>${money(x.amount)}${x.to_cash?' → الصندوق':''}<br><small>${x.note?esc(x.note)+' · ':''}${when(x.created_at)}</small></span><button class="bad rmw" data-id="${x.id}">حذف</button></div>`).join('')}</div>
-  <div class="card"><h2>سجل العمليات</h2>${ops(l)}</div>`;
+  <div class="card"><h2>سجل العمليات</h2>${ops(l)}</div>
+  <div class="card"><h2>مشتريات دُفعت من هذا التطبيق</h2>${buys.filter(x=>x.pay_app===payApp).map(x=>`<div class="row"><span>${esc(x.products?.name)} × ${x.quantity}<br><small>${when(x.created_at)}</small></span><b>${money(x.quantity*x.unit_cost)}</b></div>`).join('')||'<small>لا يوجد</small>'}</div>`;
   click('#all',async()=>{payApp=null;await render()});
   click('#wadd',async()=>{const amount=num($('#wa').value);if(!amount)throw Error('أدخل المبلغ');
     if(amount>bal(payApp))throw Error('الرصيد المسجل '+money(bal(payApp))+' فقط');
