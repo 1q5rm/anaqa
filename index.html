@@ -143,6 +143,7 @@ button:active:not(:disabled){transform:scale(.96)}
 #ask .vc{background:#fff!important}
 #ask .vc h2,#ask .vc span,#ask .vc b,#ask .vc bdi{color:#14100a!important}
 .dots{position:relative}.dots:after{content:attr(data-n);position:absolute;top:2px;left:2px;background:#000a;color:#fff;font-size:11px;border-radius:7px;padding:0 5px}
+#pieces{display:block!important}#pieces>button{display:block;width:100%;margin:4px 0;padding:4px}
 </style>
 </head>
 <body>
@@ -201,7 +202,7 @@ async function send(path,{method='GET',body,prefer,signal}={}){
 }
 const rpc=(f,body)=>api('rpc/'+f,{method:'POST',body});
 const post=(table,body,prefer)=>api(table,{method:'POST',body,prefer});
-function logout(){cacheClear();session=me=null;cart={};manual=[];store.set(null);render()}
+function logout(){openLocks.clear();lockReset();cacheClear();session=me=null;cart={};manual=[];store.set(null);render()}
 // شاشة الشكر عند الخروج
 $('#out').onclick=()=>{
   if(!navigator.onLine&&!confirm('لا يوجد إنترنت، ولن تستطيع الدخول من جديد قبل عودته. تخرج؟'))return;
@@ -304,10 +305,82 @@ addEventListener('online',()=>{badge();flush()});addEventListener('offline',badg
 setInterval(flush,20000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
+
+// ---- أقفال الخانات ----
+// كلمة المرور تُفحص في الخادم (مشفرة). ودون إنترنت تُفحص من بصمة مشفرة حُفظت بعد فتح ناجح في هذا الهاتف
+const LK='anaqa_lock_';
+const lkLoad=(k,d)=>{try{return JSON.parse(localStorage.getItem(LK+k))??d}catch{return d}};
+const lkSave=(k,v)=>{try{localStorage.setItem(LK+k,JSON.stringify(v))}catch{}};
+let lockCfg=lkLoad('cfg',null),lockSeen=0,lastTouch=Date.now(),hiddenAt=0;
+const openLocks=new Set();
+const locked=k=>!!lockCfg?.sections?.[k]&&!openLocks.has(k);
+async function lockFetch(){
+  lockSeen=Date.now();
+  try{const c=await lockCall('lock_config',{}),changed=JSON.stringify(c)!==JSON.stringify(lockCfg);lockCfg=c;lkSave('cfg',c);return changed}catch{return false}
+}
+async function lockSync(){
+  if(!navigator.onLine)return;
+  if(!lockCfg){await lockFetch();return}
+  if(Date.now()-lockSeen>20000)lockFetch().then(changed=>{if(changed)render()});
+}
+async function lockPrint(pw,salt){
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode(salt),iterations:150000},key,256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+const waitText=s=>'محاولات خاطئة كثيرة: انتظر '+Math.ceil(s/60)+' دقيقة';
+async function lockVerify(k,pw){
+  try{
+    if(!navigator.onLine)throw new TypeError('offline');
+    const r=await lockCall('lock_open',{p_section:k,p_password:pw});
+    if(!r.ok)throw Error(r.wait?waitText(r.wait):'كلمة المرور غير صحيحة');
+    const salt=crypto.randomUUID();
+    lkSave(r.master?'m':'v_'+k,{salt,hash:await lockPrint(pw,salt),ver:lockCfg?.sections?.[k]});
+  }catch(e){
+    if(!(e instanceof TypeError||e.name==='TimeoutError'||e.name==='AbortError'))throw e;
+    const bad=lkLoad('bad',{n:0,at:0});
+    if(bad.n>=5&&Date.now()-bad.at<300000)throw Error(waitText((300000-(Date.now()-bad.at))/1000));
+    const s=lkLoad('v_'+k,null),mm=lkLoad('m',null),ok=async v=>v&&await lockPrint(pw,v.salt)===v.hash;
+    const own=s&&s.ver===lockCfg?.sections?.[k]?s:null;
+    if(!own&&!mm)throw Error('دون إنترنت: لم تُفتح هذه الخانة بعد في هذا الهاتف. اتصل وافتحها مرة');
+    if(!(await ok(own)||await ok(mm))){lkSave('bad',{n:bad.n>=5?1:bad.n+1,at:Date.now()});throw Error('كلمة المرور غير صحيحة')}
+    lkSave('bad',{n:0,at:0});
+  }
+}
+function lockGate(m,k,name){
+  m.innerHTML=`<form class="card" id="lockf" autocomplete="off"><div style="font-size:52px;text-align:center">🔒</div><h2 style="text-align:center">${name}</h2><p style="text-align:center">مقفلة: اكتب كلمة المرور</p><input id="lockp" type="password" placeholder="كلمة المرور" autocomplete="new-password"><button id="lockgo">فتح</button></form>`;
+  $('#lockf').onsubmit=e=>{e.preventDefault();run($('#lockgo'),async()=>{const pw=$('#lockp').value;if(!pw)throw Error('اكتب كلمة المرور');await lockVerify(k,pw);openLocks.add(k);lastTouch=Date.now();await render()})};
+}
+function lockButton(){
+  let b=$('#lockb');
+  if(!b){b=document.createElement('button');b.id='lockb';b.type='button';b.className='alt';b.textContent='🔒 قفل';b.style.cssText='width:auto;margin:0;padding:6px 10px';b.onclick=()=>lockAll();$('#out').before(b)}
+  b.hidden=!session||!openLocks.size;
+}
+function lockAll(){if(!openLocks.size)return;openLocks.clear();lockReset();$('#ask')?.remove();render()}
+['pointerdown','keydown','input','touchstart'].forEach(t=>addEventListener(t,()=>{if(openLocks.size&&Date.now()-lastTouch>(lockCfg?.idle||5)*60000)lockAll();lastTouch=Date.now()},{capture:true,passive:true}));
+setInterval(()=>{if(openLocks.size&&Date.now()-lastTouch>(lockCfg?.idle||5)*60000)lockAll()},5000);
+// الخروج من التطبيق أكثر من دقيقة يقفل الخانات (الدقيقة تكفي لالتقاط صورة)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else if(hiddenAt&&Date.now()-hiddenAt>60000)lockAll()});
+const lockCall=(f,body)=>send('rpc/'+f,{method:'POST',body,signal:AbortSignal.timeout?.(6000)});
+const SECTIONS=[['app','فتح البرنامج كله'],['sell','البيع'],['sales','المبيعات'],['stock','المعرض والمخزون'],['in','المشتريات (الوارد)'],['out','الصادر'],['ret','المرتجعات'],['dep','الإيداع'],['cmd','كماند'],['cash','الصندوق'],['exp','المصاريف'],['sup','ديون على المحل'],['debts','ديون للمحل'],['profit','الأرباح والصافي'],['pay','التطبيقات المالية والتحويلات'],['rep','التقارير والإصلاح'],['notes','الملاحظات'],['admin','السجل وسلة المحذوفات']];
+const WSECTIONS=[['w_app','العامل: فتح البرنامج كله'],['w_sell','العامل: البيع'],['w_gal','العامل: المعرض'],['w_exp','العامل: مصروفي']];
+const SECT={sell:'sell',sales:'sales',stock:'stock',gal:'stock',in:'in',out:'out',ret:'ret',dep:'dep',cmd:'cmd',cash:'cash',exp:'exp',people:'exp',sup:'sup',debts:'debts',profit:'profit',pay:'pay',rep:'rep',fix:'rep',notes:'notes',trash:'admin',log:'admin'};
+const secTitle=k=>[...SECTIONS,...WSECTIONS].find(x=>x[0]===k)?.[1]||'';
+let peek=false,adminPw='';
+const lockReset=()=>{peek=false;adminPw='';payApp=null};
+async function lockAdmin(pw,body){
+  const r=await lockCall('lock_admin',{p_master:pw,...body});
+  if(!r.ok){adminPw='';throw Error(r.wait?waitText(r.wait):'كلمة مرور المدير غير صحيحة')}
+  return r;
+}
+const REASONS=['الإنترنت','أباص','أهل الدار','الماء','الكهرباء','الأكل','الشرب','الثوب','النعل','العامل','مصروف آخر'];
+const REASON=id=>`<select id="${id}"><option value="">سبب الصرف…</option>${REASONS.map(r=>`<option>${r}</option>`).join('')}</select>`;
+const srcName=e=>e.pay_app?appName(e.pay_app):e.from_deposit?'الإيداع':e.paid_from_cash?'الصندوق':'من خارج الصندوق';
+
 async function render(){
   const m=$('#main'),nav=$('#nav');
   m.style.zoom='';badge();
-  floatBtn(false);$('#out').hidden=!session;nav.hidden=true;$('#back').hidden=true;$('#prevb').hidden=true;backStep=null;
+  floatBtn(false);lockButton();$('#out').hidden=!session;nav.hidden=true;$('#back').hidden=true;$('#prevb').hidden=true;backStep=null;
   if(!session){
     m.innerHTML=`<form class="card" id="login"><h2>تسجيل الدخول</h2><input id="em" type="email" placeholder="البريد الإلكتروني" required autocomplete="username"><input id="pw" type="password" placeholder="كلمة المرور" required autocomplete="current-password"><button id="go">دخول</button></form>`;
     $('#login').onsubmit=e=>{e.preventDefault();run($('#go'),async()=>{await auth('password',{email:$('#em').value.trim(),password:$('#pw').value});tab='home';me=null;await render()})};
@@ -316,7 +389,7 @@ async function render(){
   try{
     if(!me){me=(await api('profiles?select=role,full_name&id=eq.'+session.uid))[0];if(!me){say('هذا الحساب ليس له صلاحية',true);return logout()}if(me.role!=='manager'){logout();say('هذا حساب العامل: لا يمكنه دخول نسخة المدير',true);return}}
     const mgr=me.role==='manager';
-    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['people'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['dep'],['sup'],['cmd'],['fix'],['pay'],['gal']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
+    const tabs=mgr?[['home','الرئيسية'],['sell','البيع'],['stock','المخزون'],['debts','الديون'],['exp','المصاريف'],['cash','الصندوق'],['trash','السلة'],['log','السجل'],['people'],['sales'],['in'],['out'],['ret'],['profit'],['notes'],['rep'],['dep'],['sup'],['cmd'],['fix'],['pay'],['gal'],['locks']]:[['sell','البيع'],['debts','الديون'],['gal','المعرض']];
     floatBtn(mgr&&tab!=='pay');
     nav.hidden=mgr;$('#back').hidden=$('#prevb').hidden=!mgr||tab==='home';
     if(tab==='home')trail=['home'];else if(trail.at(-1)!==tab)trail.push(tab);document.body.style.paddingBottom=mgr?'20px':'';
@@ -324,6 +397,13 @@ async function render(){
     nav.innerHTML=tabs.map(([k,n])=>`<button data-t="${k}" class="${k===tab?'on':''}">${n}</button>`).join('');
     nav.querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
     // تبقى الصفحة السابقة باهتة حتى تجهز التالية
+    await lockSync();
+    if(tab!=='home')peek=false;if(tab!=='locks')adminPw='';
+    const sec=tab==='home'?(peek?'profit':null):SECT[tab];
+    for(const k of [...openLocks])if(k!=='app'&&k!==sec)openLocks.delete(k);
+    lockButton();
+    const need=locked('app')?'app':sec&&locked(sec)?sec:null;
+    if(need){if(need==='app'){floatBtn(false);$('#back').hidden=$('#prevb').hidden=true}shown='';lockGate(m,need,need==='app'?'البرنامج':secTitle(need));return}
     const slow=setTimeout(()=>m.classList.add('wait'),150);
     try{await pages[tab](m)}finally{clearTimeout(slow);m.classList.remove('wait')}
     ease(m);
@@ -350,8 +430,8 @@ async function allRows(path,get=api){
 // النسخة الاحتياطية: من الخادم مباشرة (لا من النسخة المحفوظة) مع ما لم يُرسل بعد
 // تطبيقات الدفع: [المعرّف، الاسم] بنفس ترتيب صورة الشعارات
 const APPS=[['bankily','بنكيلي'],['masrvi','مصرفي'],['sedad','السداد'],['click','كليك'],['bim','بيم بنك'],['bci','BCI Pay'],['amanty','أمانتي'],['bfi','BFI Cash'],['rassidy','رصيدي'],['moov','موف موني'],['gazapay','غزة باي']];
-const appName=id=>APPS.find(a=>a[0]===id)?.[1]||'';
-const logo=id=>`<i class="wl" style="background-position:${APPS.findIndex(a=>a[0]===id)*10}% 0"></i>`;
+const appName=id=>id==='cash'?'نقداً':APPS.find(a=>a[0]===id)?.[1]||'';
+const logo=id=>id==='cash'?'<i class="wl" style="background:none;font-style:normal;font-size:32px;display:grid;place-items:center">💵</i>':`<i class="wl" style="background-position:${APPS.findIndex(a=>a[0]===id)*10}% 0"></i>`;
 // منتج يبدأ اسمه بكلمة «خنط»: لا يظهر في المعرض، ويُقاس بالمتر
 const isKhant=n=>/^\s*خنط(\s|$)/.test(n||'');
 const TABLES={cmd_receipts:'id',wallet_adjust:'id',vault_log:'id',cmd_withdrawals:'id',audit_findings:'key',wallet_moves:'id',adjustments:'id',deposits:'id',supplier_debts:'id',commandes:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
@@ -553,6 +633,7 @@ function viewPhotos(p,buy,at=0){
 const HOW=p=>`<select id="${p}m"><option value="cash">إيداع نقدي مباشر</option>${APPS.map(([id,n])=>`<option value="${id}">تحويل من ${n}</option>`).join('')}<option value="other">مصدر آخر</option></select><input id="${p}r" placeholder="رقم العملية (اختياري)" autocomplete="off"><label><input type="checkbox" id="${p}v"> تحققتُ من وصول المبلغ</label>`;
 const readHow=p=>{const v=$('#'+p+'m').value,app=appName(v)?v:null;return {method:app?'app':v,pay_app:app,ref:$('#'+p+'r').value.trim()||null,verified:$('#'+p+'v').checked}};
 const howText=x=>(x.pay_app?appName(x.pay_app):x.method==='cash'?'نقداً':x.method==='other'?'مصدر آخر':'')+(x.ref?' · رقم '+esc(x.ref):'')+(x.method?' · '+(x.verified?'متحقق يدوياً':'غير متحقق'):'');
+const EXPPAY=id=>APPPAY(id).replace('</select>','<option value="cash">ادفع من نقداً (رصيد التطبيقات)</option></select>');
 const APPPAY=id=>`<select id="${id}"><option value="">لا أدفع من تطبيق</option>${APPS.map(([k,n])=>`<option value="${k}">ادفع من ${n}</option>`).join('')}</select>`;
 async function loadCounts(){
   loadAudit();
@@ -731,13 +812,22 @@ async home(m){
   const fixes=(await allRows(FIX)).reduce((n,x)=>n+Number(x.amount),0);
   const notes={'الإيداع':used?'صُرف '+money(used)+' · الباقي '+money(deposits-used):''}; // تدخل الصافي، ولا تدخل الصندوق
   const stats=[['مبيعات اليوم',r.sales_total,'sales'],['المصاريف',r.expenses_total,'exp'],['الديون',bal.reduce((a,b)=>a+Number(b),0),'debts'],['الصندوق',box,'cash']];
-  const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع'],['sup','ديون على المحل'],['cmd','كماند'],['fix','إصلاح']];
-  const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦',sup:'🧾',cmd:'📝',fix:'🛠️'};
+  const books=[['gal','المعرض'],['sales','المبيعات'],['exp','المصاريف'],['debts','الديون'],['in','الوارد'],['out','الصادر'],['ret','المرتجعات'],['cash','الصندوق'],['profit','الأرباح'],['stock','المخزون'],['notes','الملاحظات'],['trash','سلة المحذوفات'],['rep','التقارير'],['dep','الإيداع'],['sup','ديون على المحل'],['cmd','كماند'],['fix','إصلاح'],['locks','الأقفال']];
+  const icon={gal:'👕',sales:'🧾',exp:'👛',debts:'💰',in:'🛒',out:'📤',ret:'↩️',cash:'📦',profit:'📈',stock:'🧥',notes:'📁',trash:'🗑️',rep:'⚙️',dep:'🏦',sup:'🧾',cmd:'📝',fix:'🛠️',locks:'🔐'};
   m.innerHTML=hero(HOME,853,340,[['out',25,64,185,75]])+`<div class="book"><div class="clock" id="clock"></div>
   <div class="card" style="text-align:center"><small>الصافي الكلي</small><div style="font-size:34px;font-weight:800;color:${nt.net<0?'#ff5c6c':'#2ee59d'}"><bdi dir="ltr">${money(nt.net)}</bdi></div>${fixes&&nt.net-fixes<0?`<small>النقص قبل العلاج: ${money(fixes-nt.net)}</small>`:''}${[['رأس المال (أول فتح للصندوق)',nt.capital,'+'],['المبيعات المقبوضة',nt.sales,'+'],['الديون (لم تُقبض)',debt,''],['ديون مسددة',nt.payments,'+'],['المصاريف',nt.expenses,'−'],['المشتريات',nt.purchases-supPaid,'−'],...(supPaid?[['سداد ديون المحل',supPaid,'−']]:[]),['زيادة أو نقص الصندوق',nt.cash_diff,'±'],['الإيداع',deposits,'+'],['ديون على المحل',owed,''],['كماند (المقبوض)',cmdPaid,'+'],...(kPaid?[['كماند الخنط (المدفوع)',kPaid,'−']]:[]),...(cmdOut?[['سحب من الكماند',cmdOut,'−']]:[]),...(fixes?[['علاج النقص',fixes,'±']]:[])].map(([a,v,g])=>`<div class="row"><small>${g} ${a}</small><small><bdi dir="ltr" data-up="${a}" data-v="${Number(v)||0}">${money(v)}</bdi></small>${notes[a]?`<small>${notes[a]}</small>`:''}</div>`).join('')}</div>
     <div class="grid">${stats.map(([n,v,t])=>`<button class="stat go" data-id="${t}"><small>${n}</small><b>${money(v)}</b></button>`).join('')}</div>
   <h2>دفاتر المحل</h2><div class="grid books">${books.map(([t,n])=>`<button class="go" data-id="${t}"><i>${icon[t]}</i>${n}<span class="n" data-count="${t}"></span></button>`).join('')}</div><p class="slogan">الأناقة ... أسلوب حياة</p></div>`;
   hot(m);clock();
+  // عدّاد القطع: مجموع الكميات الفعلية من المخزون. الخنط يُقاس بالمتر فلا يُعد، ولا يدخل في الصافي
+  const stockRows=await api('products?select=*&deleted_at=is.null&order=name');
+  const kinds=Object.entries(stockRows.filter(p=>!isKhant(p.name)).reduce((o,p)=>{const k=p.name.trim();o[k]=(o[k]||0)+Number(p.quantity);return o},{})).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]);
+  const pieces=kinds.reduce((n,x)=>n+x[1],0),hidden=locked('stock');
+  m.querySelector('.book .card').insertAdjacentHTML('afterend',`<div class="card" id="pieces" style="text-align:center"><small>إجمالي القطع الموجودة في المحل</small><button class="go alt" data-id="gal">${hidden?'🔒':'<b style="font-size:24px">'+pieces.toLocaleString('en-US')+'</b> قطعة'}</button>${hidden||!kinds.length?'':`<details><summary>حسب الصنف (${kinds.length})</summary>${kinds.map(([n,q])=>`<div class="row"><span>${esc(n)}</span><b>${q.toLocaleString('en-US')}</b></div>`).join('')}</details>`}</div>`);
+  const det=m.querySelector('#pieces details');if(det)det.ontoggle=()=>fit();
+  if(openLocks.size){m.querySelector('#pieces').insertAdjacentHTML('afterend','<button class="alt" id="lockhome">🔒 قفل كل الخانات الآن</button>');$('#lockhome').onclick=()=>lockAll()}
+  if(locked('profit')){m.querySelector('.book .card').innerHTML='<small>الصافي الكلي</small><div style="font-size:34px">🔒</div><button class="alt" id="peek">عرض الصافي</button>';click('#peek',async()=>{peek=true;await render()})}
+  m.querySelectorAll('.stat').forEach(b=>{if(locked(SECT[b.dataset.id]))b.querySelector('b').textContent='🔒'});
   each('.go',async t=>{tab=t;await render()});
   bindCam();rise(m);
   await loadCounts();
@@ -894,6 +984,7 @@ async sup(m){
     await api('supplier_debts?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async pay(m){
+  const WAL=[...APPS,['cash','نقداً']];
   const [rows,sales,sess]=await Promise.all([rpc('wallet_ledger',{}),
     allRows('sales?select=id,total,payment_method,pay_app,pay_ref,created_at&cancelled_at=is.null&payment_method=neq.credit&order=created_at.desc,id'),
     api('cash_sessions?select=*&deleted_at=is.null&order=opened_at.desc&limit=1')]);
@@ -907,13 +998,13 @@ async pay(m){
   const el=sales.filter(x=>x.payment_method==='transfer'),cash=sales.filter(x=>x.payment_method==='cash');
   if(!payApp){
     m.innerHTML=`<div class="card"><h2>التطبيقات المالية</h2>${line('إجمالي المستلم',money(got(rows)))}${line('إجمالي المدفوع والمسحوب',money(spent(rows)))}${line('الرصيد المسجل حالياً',money(sum(rows)))}${line('النقد في الصندوق',money(box))}${line('المبيعات النقدية',money(sum(cash,'total')))}${line('المبيعات الإلكترونية',money(sum(el,'total')))}<small>الأرصدة مسجلة يدوياً، وغير متحققة آلياً من البنوك.</small></div>
-    <div class="card"><h2>🔁 تحويل بين التطبيقات</h2><small>من</small><select id="tf">${APPS.filter(([id])=>bal(id)>0).map(([id,n])=>`<option value="${id}">${n} — ${money(bal(id))}</option>`).join('')||'<option value="">لا يوجد رصيد</option>'}</select><small>إلى</small><select id="tt">${APPS.map(([id,n])=>`<option value="${id}">${n} — ${money(bal(id))}</option>`).join('')}</select><input id="ta" inputmode="decimal" placeholder="المبلغ"><button id="tgo">حوّل</button><small>لا يغير الصافي ولا المبيعات ولا الصندوق. نفّذ التحويل في هاتفك أولاً ثم سجله هنا.</small></div>
-    <div class="card"><div class="apps">${APPS.map(([id,n])=>`<button class="pa" data-id="${id}">${logo(id)}${n}<b>${money(bal(id))}</b><small>${of(id)[0]?new Date(of(id)[0].at).toLocaleDateString('en-GB'):'—'}</small></button>`).join('')}</div></div>
+    <div class="card"><h2>🔁 تحويل بين التطبيقات</h2><small>من</small><select id="tf">${WAL.filter(([id])=>bal(id)>0).map(([id,n])=>`<option value="${id}">${n} — ${money(bal(id))}</option>`).join('')||'<option value="">لا يوجد رصيد</option>'}</select><small>إلى</small><select id="tt">${WAL.map(([id,n])=>`<option value="${id}">${n} — ${money(bal(id))}</option>`).join('')}</select><input id="ta" inputmode="decimal" placeholder="المبلغ"><button id="tgo">حوّل</button><small>لا يغير الصافي ولا المبيعات ولا الصندوق. نفّذ التحويل في هاتفك أولاً ثم سجله هنا.</small></div>
+    <div class="card"><div class="apps">${WAL.map(([id,n])=>`<button class="pa" data-id="${id}">${logo(id)}${n}<b>${money(bal(id))}</b><small>${of(id)[0]?new Date(of(id)[0].at).toLocaleDateString('en-GB'):'—'}</small></button>`).join('')}</div></div>
     <div class="card"><h2>كشف يومي أو شهري</h2><select id="kind"><option value="d">يوم</option><option value="m">شهر</option></select><input type="date" id="d" value="${today}"><div id="st"></div></div>`;
     const show=()=>{const v=$('#kind').value==='d'?$('#d').value:$('#d').value.slice(0,7),on=x=>v&&x.startsWith(v),l=rows.filter(x=>on(x.at));
       $('#st').innerHTML=line('مبيعات نقدية',money(sum(cash.filter(x=>on(x.created_at)),'total')))+line('مبيعات إلكترونية',money(sum(el.filter(x=>on(x.created_at)),'total')))+line('المستلم في التطبيقات',money(got(l)))+line('المدفوع منها',money(spent(l)))+ops(l)};
     $('#kind').onchange=$('#d').onchange=show;show();
-    const fill=()=>{const f=$('#tf').value;$('#ta').value=f?bal(f):'';if($('#tt').value===f)$('#tt').value=APPS.find(x=>x[0]!==f)[0]};$('#tf').onchange=fill;fill();
+    const fill=()=>{const f=$('#tf').value;$('#ta').value=f?bal(f):'';if($('#tt').value===f)$('#tt').value=WAL.find(x=>x[0]!==f)[0]};$('#tf').onchange=fill;fill();
     click('#tgo',async()=>{const app=$('#tf').value,to_app=$('#tt').value,amount=num($('#ta').value);
       if(!app)throw Error('لا يوجد رصيد للتحويل');if(app===to_app)throw Error('اختر تطبيقين مختلفين');
       if(!amount)throw Error('أدخل المبلغ');if(amount>bal(app))throw Error('الرصيد المسجل '+money(bal(app))+' فقط');
@@ -924,11 +1015,14 @@ async pay(m){
   backStep=()=>{payApp=null;render()};
   const l=of(payApp),mv=moves.filter(x=>x.app===payApp||x.to_app===payApp),has=bal(payApp);
   m.innerHTML=`<div class="card"><button class="alt" id="all">‹ كل التطبيقات</button><div style="display:flex;gap:10px;align-items:center">${logo(payApp)}<h2>${appName(payApp)}</h2></div>${line('الرصيد الحالي',money(has))}${line('إجمالي المستلم',money(got(l)))}${line('إجمالي المدفوع والمسحوب',money(spent(l)))}${line('المستلم اليوم',money(got(l.filter(x=>x.at.startsWith(today)))))}${line('المستلم هذا الشهر',money(got(l.filter(x=>x.at.startsWith(month)))))}${line('عدد العمليات',l.length)}${line('آخر عملية',l[0]?when(l[0].at):'—')}</div>
+  ${payApp==='cash'?`<div class="card"><h2>إضافة نقدية</h2><select id="nk"><option value="opening">رصيد افتتاحي (كان موجوداً)</option><option value="received">نقد مستلم</option></select><input id="na" inputmode="decimal" placeholder="المبلغ"><input id="nn" placeholder="ملاحظة (اختياري)"><button id="nadd">إضافة</button><small>للحفظ والمتابعة فقط: لا يغير الصافي ولا المبيعات ولا خانة الصندوق. ليس إيراداً.</small></div>`:''}
   <div class="card"><h2>مطابقة الرصيد</h2><input id="ra" inputmode="decimal" placeholder="الرصيد الظاهر في تطبيقك الآن"><input id="rn" placeholder="سبب الفرق (مطلوب عند التسوية)"><label><input type="checkbox" id="rf"> اعتمد هذا الرصيد (تسوية موثقة)</label><button id="rgo">طابق</button><small>التسوية تغير رصيد التطبيق فقط، ولا تغير الصافي.</small></div>
   <div class="card"><h2>سحب من رصيد التطبيق</h2><input id="wa" inputmode="decimal" placeholder="المبلغ"><input id="wn" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="wc"> وضعتُ المبلغ في الصندوق</label><button id="wadd">تسجيل السحب</button><small>لا يغير الصافي ولا يُعد دخلاً جديداً.</small>
   ${mv.map(x=>`<div class="row"><span>${money(x.amount)}${x.to_app?' · تحويل من '+appName(x.app)+' إلى '+appName(x.to_app):x.to_cash?' → الصندوق':' · سحب'}<br><small>${x.note?esc(x.note)+' · ':''}${when(x.created_at)}</small></span><button class="bad rmw" data-id="${x.id}">حذف</button></div>`).join('')}</div>
   <div class="card"><h2>سجل العمليات</h2>${ops(l)}</div>`;
   click('#all',async()=>{payApp=null;await render()});
+  click('#nadd',async()=>{const amount=num($('#na').value);if(!confirm('إضافة '+money(amount)+' إلى رصيد النقدية؟'))return;
+    await rpc('wallet_add',{p_app:'cash',p_amount:amount,p_kind:$('#nk').value,p_note:$('#nn').value.trim()||null});say('أضيفت');await render()});
   click('#rgo',async()=>{const v=$('#ra').value.trim();if(!v)throw Error('أدخل الرصيد الفعلي');const actual=v==='0'?0:num(v),apply=$('#rf').checked;
     if(apply&&!confirm('اعتماد '+money(actual)+' رصيداً لتطبيق '+appName(payApp)+'؟'))return;
     const d=Number(await rpc('wallet_reconcile',{p_app:payApp,p_actual:actual,p_apply:apply,p_note:$('#rn').value}));
@@ -1129,13 +1223,47 @@ async debts(m){
 },
 async exp(m){
   const es=await api('expenses?select=*&deleted_at=is.null&order=created_at.desc&limit=50');
-  m.innerHTML=`<div class="card"><button id="ppl">👥 استهلاك الأشخاص</button></div><div class="card"><h2>مصروف جديد</h2><input id="cat" placeholder="نوع المصروف (إيجار، كهرباء…)"><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}${APPPAY('eapp')}<button id="addE">تسجيل</button></div>
-  <div class="card"><h2>آخر المصاريف</h2>${es.map(e=>`<div class="row"><span>${esc(e.category)}<br><small>${new Date(e.created_at).toLocaleDateString('en-GB')} ${esc(e.note)}</small></span><b>${money(e.amount)}</b><button class="bad del" data-id="${e.id}">حذف</button></div>`).join('')||'<small>لا توجد مصاريف</small>'}</div>`;
+  m.innerHTML=`<div class="card"><button id="ppl">👥 استهلاك الأشخاص</button></div><div class="card"><h2>مصروف جديد</h2>${REASON('rsn')}<input id="cat" placeholder="تفاصيل أو نوع آخر (إيجار…)"><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}${EXPPAY('eapp')}<input id="ben" placeholder="المستفيد (اختياري)" autocomplete="off"><button id="addE">تسجيل</button></div>
+  <div class="card"><h2>تقرير المصاريف</h2><select id="rk"><option value="10">يوم</option><option value="7" selected>شهر</option><option value="4">سنة</option></select><input type="date" id="rd" value="${new Date().toISOString().slice(0,10)}"><div id="rx"></div></div>
+  <div class="card"><h2>آخر المصاريف</h2>${es.map(e=>`<div class="row"><span>${esc(e.category)}<br><small>${[when(e.created_at),srcName(e),e.beneficiary&&'إلى '+esc(e.beneficiary),e.note&&esc(e.note),e.worker_id?'سجله العامل':'سجله المدير'].filter(Boolean).join(' · ')}</small></span><b>${money(e.amount)}</b><button class="bad del" data-id="${e.id}">حذف</button></div>`).join('')||'<small>لا توجد مصاريف</small>'}</div>`;
+  const every=await allRows('expenses?select=amount,reason,pay_app,from_deposit,paid_from_cash,worker_id,created_at&deleted_at=is.null&order=created_at.desc,id');
+  const report=()=>{const n=Number($('#rk').value),key=$('#rd').value.slice(0,n),l=key?every.filter(e=>e.created_at.startsWith(key)):[];
+    const group=f=>Object.entries(l.reduce((o,e)=>{const k=f(e);o[k]=(o[k]||0)+Number(e.amount);return o},{})).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="row"><span>${k}</span><b>${money(v)}</b></div>`).join('')||'<small>لا يوجد</small>';
+    $('#rx').innerHTML=`<div class="row"><span><b>المجموع</b></span><b>${money(l.reduce((s,e)=>s+Number(e.amount),0))}</b></div><h2>حسب مصدر الدفع</h2>${group(srcName)}<h2>حسب السبب</h2>${group(e=>e.reason||(e.worker_id?'العامل':'غير محدد'))}`};
+  $('#rk').onchange=$('#rd').onchange=report;report();
   click('#ppl',async()=>{tab='people';await render()});
   each('.del',async id=>{if(!confirm('نقل المصروف إلى السلة؟'))return;await rpc('set_expense_deleted',{p_id:id,p_deleted:true});say('نُقل إلى السلة');await render()});
-  click('#addE',async()=>{const category=$('#cat').value.trim();if(!category)throw Error('اكتب نوع المصروف');const amount=num($('#am').value);if(!amount)throw Error('أدخل المبلغ');
-    const later=await submit({kind:'exp',label:'مصروف '+category+' '+money(amount),body:{category,amount,note:$('#nt').value.trim()||null,paid_from_cash:!$('#eapp').value&&!$('#edep').checked&&$('#ecash').checked,...($('#eapp').value?{pay_app:$('#eapp').value}:$('#edep').checked&&{from_deposit:true})}});
+  click('#addE',async()=>{const reason=$('#rsn').value,detail=$('#cat').value.trim(),app=$('#eapp').value;
+    if(app&&!reason)throw Error('اختر سبب الصرف');if(reason==='مصروف آخر'&&!detail)throw Error('اكتب تفاصيل المصروف');
+    const category=reason&&reason!=='مصروف آخر'?reason:detail;if(!category)throw Error('اختر سبب الصرف أو اكتب نوعه');const amount=num($('#am').value);if(!amount)throw Error('أدخل المبلغ');
+    const extra=reason&&reason!=='مصروف آخر'?detail:'';
+    if(!confirm('تأكيد مصروف «'+category+'» بمبلغ '+money(amount)+(app?' من '+appName(app):'')+'؟'))return;
+    const later=await submit({kind:'exp',label:'مصروف '+category+' '+money(amount),body:{category,amount,reason:reason||null,beneficiary:$('#ben').value.trim()||null,note:[extra,$('#nt').value.trim()].filter(Boolean).join(' · ')||null,paid_from_cash:!$('#eapp').value&&!$('#edep').checked&&$('#ecash').checked,...($('#eapp').value?{pay_app:$('#eapp').value}:$('#edep').checked&&{from_deposit:true})}});
     say(later?'حُفظ في الهاتف وسيُرسل عند عودة الإنترنت':'تم التسجيل');await render()});
+},
+async locks(m){
+  if(!adminPw){
+    m.innerHTML=`<form class="card" id="af" autocomplete="off"><div style="font-size:52px;text-align:center">🔐</div><h2 style="text-align:center">إدارة الأقفال</h2><small>اكتب كلمة مرور حساب المدير (التي تدخل بها البرنامج)</small><input id="apw" type="password" autocomplete="new-password"><button id="ago">دخول</button></form>`;
+    $('#af').onsubmit=e=>{e.preventDefault();run($('#ago'),async()=>{const pw=$('#apw').value;if(!pw)throw Error('اكتب كلمة المرور');await lockAdmin(pw,{});adminPw=pw;await render()})};
+    return;
+  }
+  const log=(await lockAdmin(adminPw,{})).log;await lockFetch();
+  const has=k=>!!lockCfg?.sections?.[k];
+  const list=l=>l.map(([k,n])=>`<div class="row"><span>${has(k)?'🔒':'🔓'} ${n}</span><span><button class="alt lset" data-id="${k}" style="width:auto;margin:0;padding:4px 10px">${has(k)?'تغيير':'تعيين'}</button> ${has(k)?`<button class="bad lrm" data-id="${k}" style="width:auto;margin:0;padding:4px 10px">إزالة</button>`:''}</span></div>`).join('');
+  m.innerHTML=`<div class="card"><h2>قفل سريع</h2><small>كلمة مرور واحدة لكل الخانات غير المقفلة، ثم غيّر ما تريد منها منفرداً.</small><button id="lall">اقفل كل الخانات</button></div>
+  <div class="card"><h2>نسخة المدير</h2>${list(SECTIONS)}</div><div class="card"><h2>نسخة العامل</h2>${list(WSECTIONS)}</div>
+  <div class="card"><h2>القفل التلقائي</h2><small>بعد كم دقيقة دون استعمال؟</small><input id="idle" inputmode="numeric" value="${lockCfg?.idle||5}"><button id="isave">حفظ</button></div>
+  <div class="card"><h2>محاولات الدخول</h2>${log.map(x=>`<div class="row"><span>${x.ok?'✅':'❌'} ${esc(x.section==='master'?'إدارة الأقفال':secTitle(x.section))}<br><small>${esc(x.who)} · ${when(x.at)}</small></span></div>`).join('')||'<small>لا توجد</small>'}</div>`;
+  const ask=(title,keys)=>{
+    document.body.insertAdjacentHTML('beforeend',`<div id="ask"><form class="card" id="lf" autocomplete="off"><h2>${title}</h2><input id="p1" type="password" placeholder="كلمة المرور (4 خانات على الأقل)" autocomplete="new-password"><input id="p2" type="password" placeholder="أعد كتابتها" autocomplete="new-password"><button id="lok">حفظ</button><button type="button" class="alt" id="lno">إلغاء</button></form></div>`);
+    $('#lno').onclick=()=>$('#ask').remove();
+    $('#lf').onsubmit=e=>{e.preventDefault();run($('#lok'),async()=>{const p=$('#p1').value;if(p.length<4)throw Error('كلمة المرور 4 خانات على الأقل');if(p!==$('#p2').value)throw Error('الكلمتان غير متطابقتين');
+      await lockAdmin(adminPw,{p_sections:keys,p_password:p});$('#ask').remove();say('تم القفل. احفظ الكلمة في مكان آمن');await render()})};
+  };
+  each('.lset',async k=>ask(secTitle(k),[k]));
+  each('.lrm',async k=>{if(!confirm('إزالة قفل «'+secTitle(k)+'»؟'))return;await lockAdmin(adminPw,{p_sections:[k]});say('أُزيل القفل');await render()});
+  click('#lall',async()=>{const keys=[...SECTIONS,...WSECTIONS].map(x=>x[0]).filter(k=>!has(k));if(!keys.length)throw Error('كل الخانات مقفلة');ask('قفل كل الخانات',keys)});
+  click('#isave',async()=>{const n=num($('#idle').value);if(!Number.isInteger(n)||n>240)throw Error('من 1 إلى 240 دقيقة');await lockAdmin(adminPw,{p_idle:n});say('حُفظ');await render()});
 },
 async people(m){
   const [y,mo]=month.split('-').map(Number);
@@ -1148,13 +1276,15 @@ async people(m){
   const groups={};es.forEach(e=>(groups[e.person]??=[]).push(e));
   const total=l=>l.reduce((n,e)=>n+Number(e.amount),0);
   m.innerHTML=`<div class="card"><button class="alt" id="toexp">‹ المصاريف</button><h2>استهلاك الأشخاص</h2><small>الشهر</small><input type="month" id="mon" value="${month}"><div class="row"><span>إجمالي الشهر</span><b>${money(total(es))}</b></div></div>
-  <div class="card"><h2>مبلغ جديد (بتاريخ اليوم)</h2><input id="who" list="names" placeholder="اسم الشخص"><datalist id="names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}${APPPAY('eapp')}<button id="addE">تسجيل</button></div>
+  <div class="card"><h2>مبلغ جديد (بتاريخ اليوم)</h2><input id="who" list="names" placeholder="اسم الشخص">${REASON('rsn')}<datalist id="names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="am" inputmode="decimal" placeholder="المبلغ"><input id="nt" placeholder="ملاحظة (اختياري)"><label><input type="checkbox" id="ecash" checked> دُفع من الصندوق</label>${DEPBOX('edep')}${EXPPAY('eapp')}<input id="ben" placeholder="المستفيد (اختياري)" autocomplete="off"><button id="addE">تسجيل</button></div>
   ${Object.entries(groups).sort((a,b)=>total(b[1])-total(a[1])).map(([n,l])=>`<div class="card"><div class="row"><h2 style="margin:0">${esc(n)}</h2><b>${money(total(l))}</b></div>${l.map(e=>`<div class="row"><span class="info">${money(e.amount)}<br><small>${new Date(e.created_at).toLocaleDateString('en-GB')} ${esc(e.note)}</small></span><button class="alt ed" data-id="${e.id}">تعديل</button><button class="bad del" data-id="${e.id}">حذف</button></div>`).join('')}</div>`).join('')||'<div class="card"><small>لا يوجد استهلاك في هذا الشهر</small></div>'}
   ${old.length?`<div class="card"><h2>مصاريف قديمة غير منسوبة لشخص</h2><small>اضغط «شخص» إن كان الاسم لشخص، فتدخل كل مبالغه هنا دون تغييرها</small>${old.map((c,i)=>`<div class="row"><span>${esc(c)}<br><small>كل الشهور: ${money(total(others.filter(e=>!e.person&&e.category===c)))}</small></span><button class="alt asg" data-id="${i}">شخص</button></div>`).join('')}</div>`:''}`;
   click('#toexp',async()=>{tab='exp';await render()});
   $('#mon').onchange=()=>{if($('#mon').value){month=$('#mon').value;render()}};
   click('#addE',async()=>{const name=$('#who').value.trim().replace(/\s+/g,' ');if(!name)throw Error('اكتب اسم الشخص');const amount=num($('#am').value);if(!amount)throw Error('أدخل المبلغ');
-    const later=await submit({kind:'exp',label:'استهلاك '+name+' '+money(amount),body:{category:name,person:name,amount,note:$('#nt').value.trim()||null,paid_from_cash:!$('#eapp').value&&!$('#edep').checked&&$('#ecash').checked,...($('#eapp').value?{pay_app:$('#eapp').value}:$('#edep').checked&&{from_deposit:true})}});
+    const reason=$('#rsn').value,app=$('#eapp').value;if(app&&!reason)throw Error('اختر سبب الصرف');
+    if(!confirm('تأكيد '+money(amount)+' لـ '+name+(app?' من '+appName(app):'')+'؟'))return;
+    const later=await submit({kind:'exp',label:'استهلاك '+name+' '+money(amount),body:{category:name,person:name,amount,reason:reason||null,beneficiary:$('#ben').value.trim()||null,note:$('#nt').value.trim()||null,paid_from_cash:!$('#eapp').value&&!$('#edep').checked&&$('#ecash').checked,...($('#eapp').value?{pay_app:$('#eapp').value}:$('#edep').checked&&{from_deposit:true})}});
     month=thisMonth();say(later?'حُفظ في الهاتف وسيُرسل عند عودة الإنترنت':'تم التسجيل');await render()});
   each('.ed',async id=>{const e=es.find(x=>x.id===id);
     document.body.insertAdjacentHTML('beforeend',`<div id="ask"><div class="card"><h2>تعديل المبلغ</h2><input id="ewho" value="${esc(e.person)}"><input id="eam" inputmode="decimal" value="${esc(e.amount)}"><input id="ent" value="${esc(e.note)}" placeholder="ملاحظة"><button id="ok">حفظ</button><button class="alt" id="no">إلغاء</button></div></div>`);
