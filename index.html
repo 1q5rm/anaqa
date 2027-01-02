@@ -534,6 +534,9 @@ async function render(){
     try{await pages[tab](m)}finally{clearTimeout(slow);m.classList.remove('wait')}
     ease(m);dropApply();
     await fit();badge();
+    // زر التحويل العائم لا يغطي أزرار الرئيسية: يصعد إلى صورة الغلاف إن وقع فوق زر
+    const fb=$('#float');if(tab==='home'&&fb&&!fb.hidden){const r=fb.getBoundingClientRect();
+      if([...m.querySelectorAll('button')].some(x=>{const q=x.getBoundingClientRect();return q.width&&r.left<q.right&&r.right>q.left&&r.top<q.bottom&&r.bottom>q.top})){fb.style.top='84px';fb.style.left='8px'}}
     if(!warmed){warmed=true;warm();flush()}
   }catch(e){
     if(!session)return;
@@ -1203,12 +1206,12 @@ async fix(m){
   const SEC=[['sales','المبيعات'],['in','الوارد'],['dep','الإيداع والتحويلات'],['stock','المخزون'],['gal','المعرض'],['cash','الصندوق']];
   const secName=Object.fromEntries(SEC);
   const signed=v=>`<bdi dir="ltr" style="color:${v<0?'#c62828':v>0?'#1b7f4d':'inherit'}">${money(v)}</bdi>`;
-  const FIX={'sale-total':['sales','افتح الفاتورة في المبيعات، أرجعها ثم سجلها بالمبلغ الصحيح.'],'sale-dup':['sales','إن كانت مكررة فأرجع إحدى الفاتورتين.'],'sale-loss':['sales','تأكد من السعر مع البائع.'],
+  const ADVICE={'sale-total':['sales','افتح الفاتورة في المبيعات، أرجعها ثم سجلها بالمبلغ الصحيح.'],'sale-dup':['sales','إن كانت مكررة فأرجع إحدى الفاتورتين.'],'sale-loss':['sales','تأكد من السعر مع البائع.'],
     'cash-close':['cash','أعد عد المال وراجع العمليات منذ فتح الصندوق.'],'cash-open':['cash','تأكد أين ذهب الفرق بين الإقفال والفتح.'],'buy-dup':['in','إن كان مكرراً فاحذف أحد السجلين من الوارد.'],
     'dep-dup':['dep','إن كان مكرراً فاحذف أحدهما من الإيداع.'],'dep-neg':['dep','راجع المشتريات والمصاريف المسجلة من الإيداع.'],'wallet-neg':['pay','راجع التسويات والتحويلات لهذا التطبيق.'],
     'stock':['stock','جرد القطعة بيدك، ثم صحح العدد أو سجل البيع أو الوارد الناقص.'],'count':['stock','ابحث عن بيع لم يُسجل قبل تعديل العدد.'],'gal-cost':['stock','سجل سعر شراء المنتج.'],'gal-price':['stock','راجع سعر البيع.']};
-  const how=x=>{const k=x.key.split(':')[0],f=FIX[k];return f?`<br><b style="font-weight:600">الإجراء المقترح:</b> ${f[1]}`:''};
-  const goBtn=x=>{const f=FIX[x.key.split(':')[0]];return f?`<button class="alt gosec" data-id="${f[0]}">افتح ${secName[x.section]}</button>`:''};
+  const how=x=>{const k=x.key.split(':')[0],f=ADVICE[k];return f?`<br><b style="font-weight:600">الإجراء المقترح:</b> ${f[1]}`:''};
+  const goBtn=x=>{const f=ADVICE[x.key.split(':')[0]];return f?`<button class="alt gosec" data-id="${f[0]}">افتح ${secName[x.section]}</button>`:''};
   const item=(x,done)=>`<div style="border-bottom:1px solid #eee;padding:8px 0"><b>${esc(x.title)}</b>${Number(x.amount)?' · '+signed(Number(x.amount)):''}<br><small>${secName[x.section]} · ${esc(x.details||'')}<br>تاريخ العملية: ${x.op_at?when(x.op_at):'غير محدد'} · المسؤول: ${esc(x.person||'غير مسجل')}<br>اكتُشف: ${when(x.first_seen)}${x.resolved_at?' · زال الخلل: '+when(x.resolved_at):''}${x.reviewed_at?' · رُوجع: '+when(x.reviewed_at):''}${x.note?' — '+esc(x.note):''}${x.key.includes(':')?'<br>رقم العملية: '+esc(x.key.split(':')[1].slice(0,8)):''}${done?'':how(x)}</small>${done?'':`<div style="display:flex;gap:6px">${goBtn(x)}<button class="alt arev" data-id="${esc(x.key)}">راجعتُه</button></div>`}</div>`;
   const last=sess[0];
   const supPaid=sd.rows.filter(x=>x.kind==='pay').reduce((n,x)=>n+Number(x.amount),0);
