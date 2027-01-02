@@ -44,6 +44,16 @@ nav[hidden],button[hidden]{display:none}
 #float{position:fixed;z-index:6;width:64px;height:64px;border-radius:50%;margin:0;padding:0;background:#06211aee;color:#f1d488;border:2px solid #d4a94a;font-size:11px;font-weight:700;line-height:1.3;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 4px 14px #0006;transition:left .25s ease,top .25s ease,transform .15s ease}
 #float.drag{transition:none;transform:scale(1.08)}
 #float[hidden]{display:none}
+.fx{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);width:min(340px,92vw);z-index:60;pointer-events:none;background:#0b2019f2;color:#fff;border:1px solid #d9b45b;border-radius:18px;padding:10px 12px;box-shadow:0 8px 28px #0007;direction:rtl}
+.fxs{position:relative;display:flex;justify-content:space-between;align-items:center;height:62px}
+.fxn{width:78px;text-align:center;font-size:11px;line-height:1.3;z-index:1}
+.fxn>b{display:grid;place-items:center;height:40px;font-size:30px;font-weight:400}
+.fxn .wl{width:40px;height:40px;margin:0 auto;display:block}
+.fxp{position:absolute;top:8px;left:0;width:34px;height:34px;display:grid;place-items:center;font-size:26px;opacity:0;will-change:transform,opacity}
+.fxp img{width:34px;height:34px;object-fit:cover;border-radius:8px;border:1px solid #d9b45b}
+.fxp .wl{width:30px;height:30px}
+.fxa{text-align:center;font-weight:700;font-size:15px;margin-top:2px}
+.fxa small{display:block;font-weight:400;opacity:.85}
 </style>
 </head>
 <body>
@@ -125,6 +135,54 @@ async function refresh(){
   products.forEach(p=>[p.image_path,p.image2,p.image3].filter(Boolean).forEach(n=>fetch(imgSrc(n),{mode:'no-cors'}).catch(()=>{})));
 }
 // كل عملية تُحفظ في الهاتف أولاً ثم تُرسل، ورقمها الفريد يمنع تكرارها
+
+// ---- الحركة المرئية: تظهر فقط بعد نجاح تسجيل العملية، ولا تغير أي رقم بنفسها ----
+const fxMode=()=>{try{const v=localStorage.getItem('anaqa_motion');if(v)return v}catch{}return matchMedia('(prefers-reduced-motion:reduce)').matches?'lite':'full'};
+const FXMODES=[['full','حركات كاملة'],['lite','حركات خفيفة'],['off','دون حركات']];
+const fxSelect=()=>`<select id="fxm" aria-label="الحركات" style="width:auto;margin:6px auto;display:block;font-size:13px;padding:4px 10px">${FXMODES.map(([v,n])=>`<option value="${v}"${v===fxMode()?' selected':''}>${n}</option>`).join('')}</select>`;
+const fxBind=()=>{const s=$('#fxm');if(s)s.onchange=()=>{try{localStorage.setItem('anaqa_motion',s.value)}catch{}}};
+let fxQueue=[],fxBusy=false;
+const fxNode=(icon,name)=>({icon,name});
+const fxSrc=app=>app?fxNode(app==='cash'?'💵':logo(app),app==='cash'?'نقداً':appName(app)):null;
+function fx(o){if(fxMode()==='off'||document.hidden)return;if(fxQueue.length<3)fxQueue.push(o);if(!fxBusy)fxNext()}
+function fxNext(){
+  const o=fxQueue.shift();if(!o){fxBusy=false;return}fxBusy=true;
+  const full=fxMode()==='full',el=document.createElement('div');el.className='fx';el.setAttribute('role','status');
+  el.innerHTML=`<div class="fxs"><div class="fxn"><b>${o.from.icon}</b>${esc(o.from.name)}</div><div class="fxn"><b class="fxto">${o.to.icon}</b>${esc(o.to.name)}</div></div><div class="fxa">${o.amount!=null?'<bdi dir="ltr">'+esc(o.amount)+'</bdi>':''}${o.note?'<small>'+esc(o.note)+'</small>':''}</div>`;
+  document.body.append(el);
+  let end=1100;
+  if(full&&el.animate){
+    const stage=el.querySelector('.fxs'),w=stage.clientWidth,n=Math.max(1,Math.min(12,o.count||3)),gap=n>4?110:170;
+    el.animate([{opacity:0,transform:'translateX(-50%) translateY(14px)'},{opacity:1,transform:'translateX(-50%)'}],{duration:220,easing:'ease-out'});
+    for(let i=0;i<n;i++){
+      const p=document.createElement('div');p.className='fxp';
+      p.innerHTML=o.images?.length?`<img alt="" src="${o.images[i%o.images.length]}">`:o.what||'💵';stage.append(p);
+      p.animate([{transform:`translate(${w-56}px,0) scale(.7)`,opacity:0},{opacity:1,offset:.15},{transform:`translate(${w/2-17}px,-12px) scale(1.05)`,opacity:1,offset:.55},{transform:'translate(22px,4px) scale(.55)',opacity:0}],{duration:900,delay:180+i*gap,easing:'cubic-bezier(.35,.1,.35,1)',fill:'both'});
+    }
+    end=180+(n-1)*gap+900;
+    el.querySelector('.fxto').animate([{transform:'scale(1)'},{transform:'scale(1.3)'},{transform:'scale(.94)'},{transform:'scale(1)'}],{duration:480,delay:end-260});
+    end+=700;
+  }else end=1500;
+  setTimeout(()=>{el.style.transition='opacity .25s';el.style.opacity=0;setTimeout(()=>{el.remove();fxNext()},260)},end);
+}
+// العدّاد ينتقل من القيمة السابقة إلى الجديدة
+const fxLast={};
+function countTo(el,key,value,fmt){
+  const old=fxLast[key];fxLast[key]=value;
+  if(!el||old==null||old===value||fxMode()!=='full')return;
+  const t0=performance.now();
+  const step=t=>{const k=Math.min(1,(t-t0)/1200),e=1-Math.pow(1-k,3);el.textContent=fmt(k<1?Math.round(old+(value-old)*e):value);if(k<1&&el.isConnected)requestAnimationFrame(step)};
+  el.textContent=fmt(old);requestAnimationFrame(step);
+}
+function fxWorker(x){
+  const pieces=items(x.data);
+  if(x.kind==='sale'){
+    const count=pieces.reduce((n,i)=>n+(i.quantity||1),0),p=data().products.find(y=>y.id===pieces[0]?.product_id);
+    fx({from:fxNode('👕','المعرض'),to:fxNode('🧾','المبيعات'),count,what:'👕',images:p?[p.image_path,p.image2,p.image3].filter(Boolean).map(imgSrc):[],amount:count+' قطعة',note:p?.name});
+    const total=pieces.reduce((n,i)=>n+(i.quantity||1)*(i.price||0),0);
+    if(total)fx({from:fxSrc(x.data.app)||fxNode('💵','نقداً'),to:fxNode('🏪','المحل'),what:x.data.app?'📲':'💵',amount:money(total),note:'وصلت للمدير'});
+  }else fx({from:fxNode('💵','المبلغ'),to:fxNode('👛','مصروفي'),amount:money(x.data.amount),note:x.data.name});
+}
 async function sync(){
   if(flushing||!session||!navigator.onLine){status();return}
   flushing=true;
@@ -133,7 +191,7 @@ async function sync(){
       const r=await rpc('worker_submit',{p_client_id:x.id,p_kind:x.kind,p_data:x.data,p_at:x.at});
       save('anaqaw_q',queue().filter(y=>y.id!==x.id));
       if(r.status==='pending'){save('anaqaw_notes_'+uid(),[{label:x.label,reason:r.reason,at:x.at},...notes()].slice(0,10));say(x.label+': '+r.reason,true)}
-      else say('وصلت للمدير: '+x.label);
+      else{say('وصلت للمدير: '+x.label);try{fxWorker(x)}catch{}}
     }
     await refresh();
     if(!$('#ask')&&!['INPUT','SELECT'].includes(document.activeElement?.tagName))render();
@@ -279,6 +337,7 @@ function render(){
   if(need){if(need==='w_app')nav.hidden=true;return lockGate($('#main'),need,WNAMES[need])}
   const ns=notes();
   $('#main').innerHTML=(d.me?'':'<div class="card">افتح الإنترنت مرة واحدة لتحميل المعرض.</div>')+(ns.length?`<div class="card"><h2>بانتظار مراجعة المدير</h2>${ns.map(n=>`<div class="row"><span>${esc(n.label)}<br><small>${esc(n.reason)} · ${when(n.at)}</small></span></div>`).join('')}<button class="alt" id="seen">فهمت</button></div>`:'')+views[tab](d);
+  $('#main').insertAdjacentHTML('beforeend',fxSelect());fxBind();
   if($('#seen'))$('#seen').onclick=()=>{save('anaqaw_notes_'+uid(),[]);render()};
   document.querySelectorAll('.pick').forEach(b=>b.onclick=()=>sell(d.products.find(p=>p.id===b.dataset.id)));
   document.querySelectorAll('.del').forEach(b=>b.onclick=()=>{setCart(cart().filter((_,n)=>n!==Number(b.dataset.n)));render()});
