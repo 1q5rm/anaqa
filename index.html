@@ -327,7 +327,7 @@ const appName=id=>APPS.find(a=>a[0]===id)?.[1]||'';
 const logo=id=>`<i class="wl" style="background-position:${APPS.findIndex(a=>a[0]===id)*10}% 0"></i>`;
 // منتج يبدأ اسمه بكلمة «خنط»: لا يظهر في المعرض، ويُقاس بالمتر
 const isKhant=n=>/^\s*خنط(\s|$)/.test(n||'');
-const TABLES={wallet_moves:'id',adjustments:'id',deposits:'id',supplier_debts:'id',commandes:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
+const TABLES={audit_findings:'key',wallet_moves:'id',adjustments:'id',deposits:'id',supplier_debts:'id',commandes:'id',products:'id',product_costs:'product_id',sales:'id',sale_items:'id',sale_item_costs:'sale_item_id',purchases:'id',expenses:'id',customers:'id',customer_payments:'id',cash_sessions:'id',cash_moves:'id',notes:'id',profiles:'id',worker_requests:'id',audit_log:'id'};
 async function makeBackup(){
   const data={app:'محل الأناقة',created_at:new Date().toISOString(),tables:{},unsent:queue.get()};
   for(const [t,k] of Object.entries(TABLES))data.tables[t]=await allRows(t+'?select=*&order='+k,send);
@@ -378,7 +378,13 @@ const DEPBOX=id=>`<label><input type="checkbox" id="${id}"> من الإيداع 
 document.addEventListener('change',e=>{if(e.target.id!=='edep')return;const c=$('#ecash');c.disabled=e.target.checked;c.checked=!e.target.checked});
 const FIX='adjustments?select=*&deleted_at=is.null&order=created_at.desc,id';
 // أعداد الأقسام من قاعدة البيانات
+// ---- التدقيق: يقرأ العمليات ويسجل الخلل، ولا يعدل أي عملية ولا الصافي ----
+const auditOpen=l=>l.filter(x=>!x.resolved_at&&!x.reviewed_at);
+async function loadAudit(){
+  try{const n=auditOpen(await rpc('audit_scan',{})).length;document.querySelectorAll('[data-count="fix"]').forEach(e=>e.textContent=n)}catch{}
+}
 async function loadCounts(){
+  loadAudit();
   try{const c=await rpc('section_counts',{});c.dep=(await depRows()).length;c.sup=Object.values((await supData()).bal).filter(v=>v>0).length;c.cmd=(await allRows(CMD)).filter(x=>Number(x.paid)<Number(x.total)).length;document.querySelectorAll('[data-count]').forEach(e=>e.textContent=c[e.dataset.count]??'')}catch{}
 }
 // تحديث الأعداد إذا تغيرت البيانات من جهاز آخر
@@ -756,14 +762,39 @@ async cmd(m){
     await api('commandes?id=eq.'+id,{method:'PATCH',body:{deleted_at:new Date().toISOString()}});say('حُذفت');await render()});
 },
 async fix(m){
-  const [[nt],ls,dl,sd,cmds]=await Promise.all([rpc('net_totals',{}),allRows(FIX),depRows(),supData(),allRows(CMD)]);
+  const [[nt],ls,dl,sd,cmds,found,sess,ps,costs]=await Promise.all([rpc('net_totals',{}),allRows(FIX),depRows(),supData(),allRows(CMD),
+    send('rpc/audit_scan',{method:'POST',body:{}}), // من الخادم دائماً، لا من النسخة المحفوظة
+    api('cash_sessions?select=*&deleted_at=is.null&closed_at=not.is.null&order=closed_at.desc&limit=1'),
+    api('products?select=id,name,quantity&deleted_at=is.null&order=name'),api('product_costs?select=*')]);
+  const open=auditOpen(found),old=found.filter(x=>x.resolved_at||x.reviewed_at);
+  const cost=Object.fromEntries(costs.map(c=>[c.product_id,Number(c.cost_price)]));
+  const stockValue=ps.reduce((n,p)=>n+(isKhant(p.name)?0:p.quantity*(cost[p.id]||0)),0);
+  const add=l=>l.reduce((n,x)=>n+Number(x.amount),0);
+  const cashBad=open.filter(x=>x.kind==='money'&&x.section==='cash'),stockBad=open.filter(x=>x.kind==='stock');
+  const SEC=[['sales','المبيعات'],['in','الوارد'],['dep','الإيداع والتحويلات'],['stock','المخزون'],['gal','المعرض'],['cash','الصندوق']];
+  const secName=Object.fromEntries(SEC);
+  const signed=v=>`<bdi dir="ltr" style="color:${v<0?'#c62828':v>0?'#1b7f4d':'inherit'}">${money(v)}</bdi>`;
+  const item=(x,done)=>`<div style="border-bottom:1px solid #eee;padding:8px 0"><b>${esc(x.title)}</b>${Number(x.amount)?' · '+signed(Number(x.amount)):''}<br><small>${secName[x.section]} · ${esc(x.details||'')}<br>تاريخ العملية: ${x.op_at?when(x.op_at):'غير محدد'} · المسؤول: ${esc(x.person||'غير مسجل')}<br>اكتُشف: ${when(x.first_seen)}${x.resolved_at?' · زال الخلل: '+when(x.resolved_at):''}${x.reviewed_at?' · رُوجع: '+when(x.reviewed_at):''}${x.note?' — '+esc(x.note):''}</small>${done?'':`<button class="alt arev" data-id="${esc(x.key)}">راجعتُه</button>`}</div>`;
+  const last=sess[0];
   const supPaid=sd.rows.filter(x=>x.kind==='pay').reduce((n,x)=>n+Number(x.amount),0);
   const done=ls.reduce((n,x)=>n+Number(x.amount),0),short=Math.max(0,done-nt.net),left=Math.max(0,-nt.net);
   const line=(a,v,c)=>`<div class="row"><span>${a}</span><b${c?` style="color:${c}"`:''}><bdi dir="ltr">${money(v)}</bdi></b></div>`;
-  m.innerHTML=`<div class="card"><h2>النقص</h2>${line('النقص قبل العلاج',short,short?'#c62828':'')}${line('عولج منه',done,done?'#1b7f4d':'')}${line('الباقي بلا علاج',left,left?'#c62828':'#1b7f4d')}</div>
+  const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`;
+  m.innerHTML=`<div class="card"><h2>نظام الإصلاح والتدقيق</h2>${row('حالة النظام',open.length?'⚠️ '+open.length+' تحتاج مراجعة':'✅ لا خلل في ما يمكن فحصه')}<button id="ascan">🔍 فحص شامل الآن</button></div>
+  <div class="card"><h2>نقص المال (الصندوق)</h2>${last?row('المتوقع في آخر إقفال',money(last.expected_closing_balance))+row('المعدود فعلياً',money(last.actual_closing_balance))+row('الفرق',signed(last.actual_closing_balance-last.expected_closing_balance)):'<small>لم يُقفل الصندوق بعد: عُدّ المال وأقفل الصندوق ليقارن النظام.</small>'}${cashBad.length?row('مجموع فروق الصندوق المفتوحة',signed(add(cashBad))):''}</div>
+  <div class="card"><h2>قيمة المخزون (ليست مالاً ضائعاً)</h2>${row('قيمة المخزون المسجل بسعر الشراء',money(stockValue))}${row('فرق غير مفسر في القطع',signed(add(stockBad)))}<small>شراء البضاعة ينقل المال إلى المخزون، فلا يُعد خللاً ولا يُحسب مرتين.</small></div>
+  <div class="card"><h2>مصادر الفحص</h2>${SEC.map(([k,n])=>{const c=open.filter(x=>x.section===k);return row(n,c.length?'⚠️ '+c.length+(add(c)?' · '+signed(add(c)):''):'✅ مطابق')}).join('')}<small>الفحص يقارن ما سُجل في البرنامج. وصول المال إلى تطبيقات الدفع تتأكد منه في هاتفك.</small></div>
+  <div class="card"><h2>تقرير اكتشاف الخلل</h2>${open.map(x=>item(x)).join('')||'<small>لا توجد نتائج</small>'}${open.length?'<small>التوصية: راجع العملية وتاريخها قبل أي تعديل.</small>':''}</div>
+  <div class="card"><h2>جرد قطعة</h2><select id="ap"><option value="">اختر المنتج</option>${ps.filter(p=>!isKhant(p.name)).map(p=>`<option value="${p.id}">${esc(p.name)} — المسجل ${p.quantity}</option>`).join('')}</select><input id="an" inputmode="numeric" placeholder="العدد الموجود فعلياً"><button id="acount">قارن</button><small>يسجل الفرق فقط، ولا يغير المخزون.</small></div>
+  <details class="card"><summary>سجل ما أُصلح أو رُوجع (${old.length})</summary>${old.map(x=>item(x,1)).join('')||'<small>لا يوجد</small>'}</details>
+  <div class="card"><h2>الصافي الكلي</h2>${line('النقص قبل العلاج',short,short?'#c62828':'')}${line('عولج منه',done,done?'#1b7f4d':'')}${line('الباقي بلا علاج',left,left?'#c62828':'#1b7f4d')}</div>
   <div class="card"><h2>من أين جاء</h2>${line('المشتريات (المدفوعة)',nt.purchases-supPaid)}${supPaid?line('سداد ديون المحل',supPaid):''}${line('المصاريف',nt.expenses)}${khantPaid(cmds)?line('كماند الخنط (المدفوع)',khantPaid(cmds)):''}<h2 style="margin-top:10px">ما دخل</h2>${line('رأس المال',nt.capital)}${line('المبيعات المقبوضة',nt.sales)}${line('ديون مسددة',nt.payments)}${line('الإيداع',sumDep(dl))}${cmds.length?line('كماند (المقبوض)',sumPaid(cmds)):''}${Number(nt.cash_diff)?line('زيادة أو نقص الصندوق',nt.cash_diff):''}</div>
   ${left?`<div class="card"><h2>علاج من مالي الخاص</h2><small>سجّل هنا فقط مالاً دفعته فعلاً من عندك. لا يُحذف شيء، ولا يتغير الصندوق ولا المخزون.</small><input id="fa" inputmode="decimal" placeholder="المبلغ" value="${left}"><input id="fr" placeholder="ملاحظة (اختياري)"><button id="fplus">سجّل العلاج</button><small>إن كان المال لشخص آخر فسجّله في الإيداع باسمه، وإن كان من بيع فسجّل البيع.</small></div>`:''}
   <div class="card"><h2>سجل العلاج</h2>${ls.map(x=>`<div class="row"><span>${esc(x.reason)}<br><small>${when(x.created_at)}</small></span><b><bdi dir="ltr">${money(x.amount)}</bdi></b><button class="bad rmf" data-id="${x.id}">حذف</button></div>`).join('')||'<small>لا يوجد</small>'}</div>`;
+  click('#ascan',async()=>{await render();say('اكتمل الفحص')});
+  each('.arev',async id=>{const note=prompt('ماذا وجدت؟ (اختياري)');if(note===null)return;await rpc('audit_review',{p_key:id,p_note:note});say('سُجلت المراجعة');await render()});
+  click('#acount',async()=>{const p=$('#ap').value;if(!p)throw Error('اختر المنتج');
+    const d=await rpc('audit_count',{p_product:p,p_counted:int($('#an').value.trim())});say(Number(d)?'سُجل فرق '+d+' قطعة':'العدد مطابق');await render()});
   if(left)click('#fplus',async()=>{const amount=num($('#fa').value),note=$('#fr').value.trim();
     if(!amount)throw Error('أدخل المبلغ');
     // النقص من الخادم، لا من النسخة المحفوظة
